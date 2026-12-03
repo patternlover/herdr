@@ -24,6 +24,9 @@ pub(crate) struct ClientShellConfig {
     pub(super) spaces: SpacesSidebarConfig,
     pub(super) agents: crate::config::AgentsSidebarConfig,
     pub(super) agent_panel_sort: crate::config::AgentPanelSortConfig,
+    /// The header toggle visits `folders` only when the config opts into it, so the
+    /// stock `grouped`/`priority` toggle stays unchanged for everyone else.
+    pub(super) agent_panel_folders: bool,
     pub(super) status_indicators: crate::config::StatusIndicatorStyle,
     pub(super) sound_enabled: bool,
     pub(super) toast_delivery: crate::config::ToastDelivery,

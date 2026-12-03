@@ -17,12 +17,40 @@ pub(super) struct AgentRow {
     pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
     /// Tree depth in folder mode; 0 elsewhere.
     pub(super) depth: u16,
+    /// Folder mode only: subagents the pane reports in its `subagents` token.
+    pub(super) children: Vec<(crate::api::schema::AgentStatus, String)>,
 }
 
 impl AgentRow {
     pub(super) fn height(&self) -> usize {
-        self.rows.len().max(1)
+        self.rows.len().max(1) + self.children.len()
     }
+}
+
+/// Parses the `subagents` token: `state:label` entries separated by `|` (Herdr strips
+/// control characters from token values, so tabs and newlines cannot be used).
+/// States follow Herdr's names (`working`, `blocked`, `done`, `idle`); anything else
+/// renders as unknown.
+pub(super) fn parse_subagents(value: &str) -> Vec<(crate::api::schema::AgentStatus, String)> {
+    use crate::api::schema::AgentStatus;
+    value
+        .split('|')
+        .filter_map(|line| {
+            let (state, label) = line.split_once(':')?;
+            let label = label.trim();
+            if label.is_empty() {
+                return None;
+            }
+            let status = match state.trim() {
+                "working" => AgentStatus::Working,
+                "blocked" => AgentStatus::Blocked,
+                "done" => AgentStatus::Done,
+                "idle" => AgentStatus::Idle,
+                _ => AgentStatus::Unknown,
+            };
+            Some((status, label.to_string()))
+        })
+        .collect()
 }
 
 /// Display folder for an agent pane: its working directory with the home prefix as `~`.
@@ -455,6 +483,14 @@ pub(super) fn agent_row(
         focused: agent.focused,
         rows,
         depth: 0,
+        children: if config.agent_panel_sort == crate::config::AgentPanelSortConfig::Folders {
+            tokens
+                .get("subagents")
+                .map(|value| parse_subagents(value))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -512,6 +548,32 @@ pub(super) fn render_agent_row(
             .style(row_style)
             .render(Rect::new(rect.x, top + index as u16, rect.width, 1), buffer);
     }
+    let used = rows.len().min(available as usize) as u16;
+    let child_count = row.children.len();
+    for (index, (status, label)) in row.children.iter().enumerate() {
+        let y = top + used + index as u16;
+        if y >= rect.bottom() {
+            break;
+        }
+        let indent = usize::from(3 + 2 * row.depth);
+        let branch = if index + 1 == child_count {
+            "\u{2514} "
+        } else {
+            "\u{251c} "
+        };
+        let spans = vec![
+            ratatui::text::Span::raw(" ".repeat(indent)),
+            ratatui::text::Span::styled(branch, secondary),
+            ratatui::text::Span::styled(
+                format!("{} ", status_icon(*status, config.status_indicators)),
+                Style::default().fg(status_color(*status, palette)),
+            ),
+            ratatui::text::Span::styled(label.clone(), secondary),
+        ];
+        Paragraph::new(Line::from(spans))
+            .style(row_style)
+            .render(Rect::new(rect.x, y, rect.width, 1), buffer);
+    }
 }
 
 fn put_text(buffer: &mut Buffer, x: u16, y: u16, width: u16, text: &str, style: Style) {
@@ -538,7 +600,20 @@ fn sidebar_status_text(status: crate::api::schema::AgentStatus) -> &'static str 
 
 #[cfg(test)]
 mod folder_tests {
-    use super::display_folder;
+    use super::{display_folder, parse_subagents};
+    use crate::api::schema::AgentStatus;
+
+    #[test]
+    fn parse_subagents_reads_state_and_label_lines() {
+        assert_eq!(
+            parse_subagents("working:explore repo|weird:reviewer|no-colon|idle: |working:a:b"),
+            vec![
+                (AgentStatus::Working, "explore repo".to_string()),
+                (AgentStatus::Unknown, "reviewer".to_string()),
+                (AgentStatus::Working, "a:b".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn display_folder_abbreviates_home_on_any_machine() {

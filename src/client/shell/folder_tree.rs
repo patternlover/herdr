@@ -180,7 +180,9 @@ fn emit_children<A>(
             child_path = join(&child_path, &next_name);
             child = next;
         }
-        if path.is_empty() && !label.starts_with('~') {
+        // Top level shows the full root (`~/dev`, `/srv`); nested folders read as a
+        // path continuation (`/ambient-harness`).
+        if !label.starts_with('~') {
             label = format!("/{label}");
         }
         let key = folder_key(scope_key, &child_path);
@@ -275,9 +277,9 @@ mod tests {
             [
                 "- local",
                 "  - ~/dev",
-                "    - ambient-harness",
+                "    - /ambient-harness",
                 "      harness",
-                "    - work",
+                "    - /work",
                 "      pm",
                 "    gift",
                 "    sto",
@@ -300,8 +302,8 @@ mod tests {
             [
                 "- local",
                 "  - ~/dev",
-                "    + ambient-harness (1)",
-                "    - work",
+                "    + /ambient-harness (1)",
+                "    - /work",
                 "      pm",
                 "    gift",
                 "    sto",
