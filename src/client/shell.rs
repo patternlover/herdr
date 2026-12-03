@@ -17,6 +17,7 @@ mod endpoint_notices;
 mod endpoint_sidebar;
 mod endpoints;
 mod folder_tree;
+mod recent_agents;
 pub(super) use endpoints::*;
 mod global_menu;
 mod graphics;

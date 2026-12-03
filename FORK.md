@@ -32,6 +32,12 @@ to stock herdr 0.9.5 servers (local or over SSH).
   separated by `|`, states `working`/`blocked`/`done`/`idle`); they render indented under
   the agent.
 
+Browser-style agent switching: `next_recent_agent` (e.g. `ctrl+tab`) jumps to the agent
+used before the current one, across machines; pressing it again within 1.2 s walks
+further back through the history, and the agent you land on becomes the most recent one
+once you pause. `previous_recent_agent` (e.g. `ctrl+shift+tab`) walks the other way.
+Both are unset by default.
+
 Every other mode renders exactly like upstream. The header toggle only cycles through
 `folders` when the config sets it; otherwise it keeps the stock `grouped`/`priority`
 toggle.

@@ -149,6 +149,14 @@ pub(crate) fn keybind_help_groups(
                 ),
                 entry(binding_label(&keybinds.previous_agent), "previous agent"),
                 entry(binding_label(&keybinds.next_agent), "next agent"),
+                entry(
+                    binding_label(&keybinds.next_recent_agent),
+                    "recent agent (repeat to go back)",
+                ),
+                entry(
+                    binding_label(&keybinds.previous_recent_agent),
+                    "recent agent, reverse",
+                ),
                 entry(indexed_label(&keybinds.focus_agent), "focus agent 1-9"),
                 entry(binding_label(&keybinds.new_tab), "new tab"),
                 entry(binding_label(&keybinds.rename_tab), "rename tab"),

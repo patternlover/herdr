@@ -169,6 +169,17 @@ impl ClientShellState {
                     }
                     return;
                 }
+                if matches!(
+                    action,
+                    crate::input::KeybindAction::NextRecentAgent
+                        | crate::input::KeybindAction::PreviousRecentAgent
+                ) {
+                    self.cycle_recent_agent(
+                        action == crate::input::KeybindAction::NextRecentAgent,
+                        outcome,
+                    );
+                    return;
+                }
                 if self.handle_endpoint_navigation(action, outcome) {
                     return;
                 }
