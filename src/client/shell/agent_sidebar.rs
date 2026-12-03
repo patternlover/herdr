@@ -15,15 +15,13 @@ pub(super) struct AgentRow {
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) focused: bool,
     pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
-    /// Folder header drawn above this agent when it starts a folder group.
-    pub(super) header: Option<String>,
-    /// Folder nesting depth; agents sit one level below their folder header.
+    /// Tree depth in folder mode; 0 elsewhere.
     pub(super) depth: u16,
 }
 
 impl AgentRow {
     pub(super) fn height(&self) -> usize {
-        self.rows.len().max(1) + usize::from(self.header.is_some())
+        self.rows.len().max(1)
     }
 }
 
@@ -63,77 +61,6 @@ pub(super) fn display_folder(path: &str) -> String {
     }
 }
 
-/// Component-wise key, so a folder sorts right before its subfolders.
-pub(super) fn folder_sort_key(folder: &str) -> Vec<String> {
-    folder
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn is_ancestor_folder(ancestor: &str, folder: &str) -> bool {
-    if ancestor == "/" {
-        return folder.starts_with('/') && folder != "/";
-    }
-    folder
-        .strip_prefix(ancestor)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// Header label and agent depth for rows already ordered by scope then folder.
-/// A folder nested under an earlier folder of the same scope gets a relative label
-/// one level deeper; `scope_label` prefixes top-level headers (machine names).
-pub(super) fn folder_layout(
-    keys: &[(usize, String)],
-    scope_label: impl Fn(usize) -> Option<String>,
-) -> Vec<(Option<String>, u16)> {
-    let mut stack: Vec<String> = Vec::new();
-    let mut previous: Option<&(usize, String)> = None;
-    let mut depth = 1u16;
-    keys.iter()
-        .map(|key| {
-            let (scope, folder) = key;
-            if previous.is_some_and(|previous| previous == key) {
-                return (None, depth);
-            }
-            if previous.is_some_and(|previous| previous.0 != *scope) {
-                stack.clear();
-            }
-            previous = Some(key);
-            while stack
-                .last()
-                .is_some_and(|top| !is_ancestor_folder(top, folder))
-            {
-                stack.pop();
-            }
-            let label = match stack.last() {
-                Some(parent) if parent == "/" => folder[1..].to_string(),
-                Some(parent) => folder[parent.len() + 1..].to_string(),
-                None => match scope_label(*scope) {
-                    Some(machine) => format!("{machine} \u{b7} {folder}"),
-                    None => folder.clone(),
-                },
-            };
-            let header_depth = stack.len() as u16;
-            stack.push(folder.clone());
-            depth = header_depth + 1;
-            (Some(label), depth)
-        })
-        .collect()
-}
-
-pub(super) fn apply_folder_layout(
-    rows: &mut [AgentRow],
-    keys: &[(usize, String)],
-    scope_label: impl Fn(usize) -> Option<String>,
-) {
-    for (row, (header, depth)) in rows.iter_mut().zip(folder_layout(keys, scope_label)) {
-        row.header = header;
-        row.depth = depth;
-    }
-}
-
 pub(super) fn ordered_agent_pane_ids(
     snapshot: &ClientShellSnapshot,
     sort: crate::config::AgentPanelSortConfig,
@@ -161,7 +88,9 @@ pub(super) fn ordered_agent_pane_ids(
         });
     }
     if sort == crate::config::AgentPanelSortConfig::Folders {
-        agents.sort_by_cached_key(|agent| folder_sort_key(&agent_folder(snapshot, &agent.pane_id)));
+        agents.sort_by_cached_key(|agent| {
+            super::folder_tree::tree_sort_key(&agent_folder(snapshot, &agent.pane_id))
+        });
     }
     agents
         .into_iter()
@@ -175,6 +104,7 @@ pub(super) fn render_agent_panel(
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
+    collapsed: &std::collections::HashSet<String>,
     hits: &mut ShellHitMap,
 ) {
     if !render_agent_panel_header(
@@ -188,10 +118,45 @@ pub(super) fn render_agent_panel(
     }
 
     let rows = agent_rows(snapshot, config, None);
+    let items = if config.agent_panel_sort == crate::config::AgentPanelSortConfig::Folders
+        && snapshot.agent_view_label.is_none()
+    {
+        let inputs = rows
+            .into_iter()
+            .map(|row| {
+                let agent = snapshot
+                    .agents
+                    .iter()
+                    .find(|agent| agent.pane_id == row.pane_id);
+                let machine = agent
+                    .and_then(|agent| agent.tokens.iter().find(|(key, _)| key == "host"))
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or_else(|| "Local".to_string());
+                super::folder_tree::TreeInput {
+                    scope_key: "Local".to_string(),
+                    scope_label: machine,
+                    folder: agent_folder(snapshot, &row.pane_id),
+                    status: row.status,
+                    agent: row,
+                }
+            })
+            .collect();
+        let mut items = super::folder_tree::build_tree(inputs, collapsed, true);
+        for item in &mut items {
+            if let super::folder_tree::TreeItem::Agent { depth, agent } = item {
+                agent.depth = *depth;
+            }
+        }
+        items
+    } else {
+        rows.into_iter()
+            .map(|agent| super::folder_tree::TreeItem::Agent { depth: 0, agent })
+            .collect()
+    };
     render_agent_list(
         buffer,
         area,
-        &rows,
+        &items,
         snapshot
             .agent_view_label
             .as_ref()
@@ -199,12 +164,65 @@ pub(super) fn render_agent_panel(
         config,
         agent_scroll,
         hits,
-        |row| row.height(),
-        |buffer, rect, row, hits| {
-            hits.agents.push((rect, row.pane_id.clone()));
-            render_agent_row(buffer, rect, row, config);
+        |item| match item {
+            super::folder_tree::TreeItem::Header(_) => 1,
+            super::folder_tree::TreeItem::Agent { agent, .. } => agent.height(),
+        },
+        |buffer, rect, item, hits| match item {
+            super::folder_tree::TreeItem::Header(header) => {
+                render_tree_header(buffer, rect, header, config);
+                hits.folder_toggles.push((rect, header.key.clone()));
+            }
+            super::folder_tree::TreeItem::Agent { agent: row, .. } => {
+                hits.agents.push((rect, row.pane_id.clone()));
+                render_agent_row(buffer, rect, row, config);
+            }
         },
     );
+}
+
+/// Machine or folder row of the folder tree: disclosure arrow, name, and when
+/// collapsed the hidden agent count in the colour of their most urgent state.
+pub(super) fn render_tree_header(
+    buffer: &mut Buffer,
+    rect: Rect,
+    header: &super::folder_tree::TreeHeader,
+    config: &ClientShellConfig,
+) {
+    let palette = &config.palette;
+    let indent = 1 + 2 * header.depth;
+    let name_style = if header.machine {
+        Style::default()
+            .fg(palette.accent)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+            .fg(palette.text)
+            .add_modifier(Modifier::BOLD)
+    };
+    let mut spans = vec![
+        ratatui::text::Span::raw(" ".repeat(indent as usize)),
+        ratatui::text::Span::styled(
+            if header.collapsed {
+                "\u{25b8} "
+            } else {
+                "\u{25be} "
+            },
+            Style::default().fg(palette.overlay0),
+        ),
+        ratatui::text::Span::styled(header.label.clone(), name_style),
+    ];
+    if header.collapsed && header.count > 0 {
+        spans.push(ratatui::text::Span::styled(
+            format!(
+                " {} {}",
+                status_icon(header.status, config.status_indicators),
+                header.count
+            ),
+            Style::default().fg(status_color(header.status, palette)),
+        ));
+    }
+    Paragraph::new(Line::from(spans)).render(Rect::new(rect.x, rect.y, rect.width, 1), buffer);
 }
 
 pub(super) fn render_agent_panel_header(
@@ -360,20 +378,10 @@ pub(super) fn agent_rows(
     config: &ClientShellConfig,
     machine: Option<&str>,
 ) -> Vec<AgentRow> {
-    let mut rows = ordered_agent_pane_ids(snapshot, config.agent_panel_sort)
+    ordered_agent_pane_ids(snapshot, config.agent_panel_sort)
         .into_iter()
         .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine))
-        .collect::<Vec<_>>();
-    if config.agent_panel_sort == crate::config::AgentPanelSortConfig::Folders
-        && snapshot.agent_view_label.is_none()
-    {
-        let keys = rows
-            .iter()
-            .map(|row| (0, agent_folder(snapshot, &row.pane_id)))
-            .collect::<Vec<_>>();
-        apply_folder_layout(&mut rows, &keys, |_| None);
-    }
-    rows
+        .collect()
 }
 
 pub(super) fn agent_row(
@@ -446,7 +454,6 @@ pub(super) fn agent_row(
         status: agent.agent_status,
         focused: agent.focused,
         rows,
-        header: None,
         depth: 0,
     })
 }
@@ -486,22 +493,7 @@ pub(super) fn render_agent_row(
     } else {
         row.rows.clone()
     };
-    let mut top = rect.y;
-    if let Some(header) = row.header.as_deref() {
-        // Folder header: no focus background, it belongs to the group, not to this agent.
-        let indent = 1 + 2 * row.depth.saturating_sub(1);
-        put_text(
-            buffer,
-            rect.x + indent.min(rect.width),
-            top,
-            rect.width.saturating_sub(indent),
-            header,
-            Style::default()
-                .fg(palette.accent)
-                .add_modifier(Modifier::BOLD),
-        );
-        top += 1;
-    }
+    let top = rect.y;
     let available = rect.height.saturating_sub(top - rect.y);
     for (index, tokens) in rows.iter().take(available as usize).enumerate() {
         let indent = usize::from(if index == 0 { 1u16 } else { 3 } + 2 * row.depth);
@@ -546,7 +538,7 @@ fn sidebar_status_text(status: crate::api::schema::AgentStatus) -> &'static str 
 
 #[cfg(test)]
 mod folder_tests {
-    use super::{display_folder, folder_layout, folder_sort_key};
+    use super::display_folder;
 
     #[test]
     fn display_folder_abbreviates_home_on_any_machine() {
@@ -556,36 +548,5 @@ mod folder_tests {
         assert_eq!(display_folder("/root/x"), "~/x");
         assert_eq!(display_folder("/srv/data/"), "/srv/data");
         assert_eq!(display_folder("/"), "/");
-    }
-
-    #[test]
-    fn folder_sort_key_puts_parents_before_children() {
-        let mut folders = vec!["~/dev/work", "~/dev-x", "~/dev", "~/dev/ambient"];
-        folders.sort_by_key(|folder| folder_sort_key(folder));
-        assert_eq!(folders, ["~/dev", "~/dev/ambient", "~/dev/work", "~/dev-x"]);
-    }
-
-    #[test]
-    fn folder_layout_nests_subfolders_and_skips_repeated_headers() {
-        let keys = [
-            (0, "~/dev".to_string()),
-            (0, "~/dev".to_string()),
-            (0, "~/dev/ambient".to_string()),
-            (0, "~/dev/work".to_string()),
-            (0, "~/dev-x".to_string()),
-            (1, "~/dev/work".to_string()),
-        ];
-        let layout = folder_layout(&keys, |scope| Some(["mac", "server"][scope].to_string()));
-        assert_eq!(
-            layout,
-            vec![
-                (Some("mac · ~/dev".to_string()), 1),
-                (None, 1),
-                (Some("ambient".to_string()), 2),
-                (Some("work".to_string()), 2),
-                (Some("mac · ~/dev-x".to_string()), 1),
-                (Some("server · ~/dev/work".to_string()), 1),
-            ]
-        );
     }
 }

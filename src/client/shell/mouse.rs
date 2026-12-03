@@ -2144,6 +2144,20 @@ impl ClientShellState {
                     self.tab_press = Some(tab_press);
                     return;
                 }
+                let folder_toggle = self
+                    .hits
+                    .folder_toggles
+                    .iter()
+                    .find(|(rect, _)| super::contains(*rect, point))
+                    .map(|(_, key)| key.clone());
+                if let Some(key) = folder_toggle {
+                    if !self.collapsed_groups.remove(&key) {
+                        self.collapsed_groups.insert(key);
+                    }
+                    self.persist_chrome_preferences(outcome);
+                    outcome.repaint = true;
+                    return;
+                }
                 if self.handle_endpoint_agent_click(point, outcome) {
                     return;
                 }

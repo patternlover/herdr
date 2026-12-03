@@ -175,7 +175,7 @@ fn sort_aggregate_rows(
         rows.sort_by_cached_key(|row| {
             (
                 row.endpoint.endpoint_index,
-                super::agent_sidebar::folder_sort_key(&super::agent_sidebar::agent_folder(
+                super::folder_tree::tree_sort_key(&super::agent_sidebar::agent_folder(
                     row.endpoint.snapshot,
                     &row.agent.pane_id,
                 )),

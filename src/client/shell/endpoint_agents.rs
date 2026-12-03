@@ -10,7 +10,7 @@ pub(super) fn render_collapsed(
     hits: &mut ShellHitMap,
 ) {
     let rows = agent_rows(endpoints, active_endpoint_id, config);
-    for (index, row) in rows.into_iter().take(area.height as usize).enumerate() {
+    for (index, (row, _)) in rows.into_iter().take(area.height as usize).enumerate() {
         let rect = Rect::new(area.x, area.y + index as u16, area.width, 1);
         if row.agent.focused {
             buffer.set_style(rect, Style::default().bg(config.palette.active_row_bg));
@@ -50,6 +50,7 @@ pub(super) fn render_expanded(
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
+    collapsed: &HashSet<String>,
     hits: &mut ShellHitMap,
 ) {
     if !super::agent_sidebar::render_agent_panel_header(
@@ -61,30 +62,88 @@ pub(super) fn render_expanded(
     ) {
         return;
     }
-    let rows = agent_rows(endpoints, active_endpoint_id, config);
+    let items = display_items(endpoints, active_endpoint_id, config, collapsed);
     super::agent_sidebar::render_agent_list(
         buffer,
         area,
-        &rows,
+        &items,
         agent_view_label.map(|_| " no matching agents"),
         config,
         agent_scroll,
         hits,
-        |row| row.agent.height(),
-        |buffer, rect, row, hits| {
-            super::agent_sidebar::render_agent_row(buffer, rect, &row.agent, config);
-            if row.stale {
-                buffer.set_style(
-                    rect,
-                    Style::default()
-                        .fg(config.palette.overlay0)
-                        .add_modifier(Modifier::DIM),
-                );
+        item_height,
+        |buffer, rect, item, hits| match item {
+            TreeItem::Header(header) => {
+                super::agent_sidebar::render_tree_header(buffer, rect, header, config);
+                hits.folder_toggles.push((rect, header.key.clone()));
             }
-            hits.endpoint_agents
-                .push((rect, row.endpoint_id.clone(), row.agent.pane_id.clone()));
+            TreeItem::Agent { agent: row, .. } => {
+                super::agent_sidebar::render_agent_row(buffer, rect, &row.agent, config);
+                if row.stale {
+                    buffer.set_style(
+                        rect,
+                        Style::default()
+                            .fg(config.palette.overlay0)
+                            .add_modifier(Modifier::DIM),
+                    );
+                }
+                hits.endpoint_agents.push((
+                    rect,
+                    row.endpoint_id.clone(),
+                    row.agent.pane_id.clone(),
+                ));
+            }
         },
     );
+}
+
+use super::folder_tree::{TreeInput, TreeItem};
+
+fn item_height(item: &TreeItem<EndpointAgentRow>) -> usize {
+    match item {
+        TreeItem::Header(_) => 1,
+        TreeItem::Agent { agent, .. } => agent.agent.height(),
+    }
+}
+
+/// Agent panel entries: the flat agent list, or the machine/folder tree in folder mode.
+fn display_items(
+    endpoints: &[ClientShellEndpoint],
+    active_endpoint_id: &ClientEndpointId,
+    config: &ClientShellConfig,
+    collapsed: &HashSet<String>,
+) -> Vec<TreeItem<EndpointAgentRow>> {
+    let rows = agent_rows(endpoints, active_endpoint_id, config);
+    let filtered = endpoints
+        .iter()
+        .filter_map(|endpoint| endpoint.snapshot.as_deref())
+        .any(|snapshot| snapshot.agent_view_label.is_some());
+    if config.agent_panel_sort != crate::config::AgentPanelSortConfig::Folders || filtered {
+        return rows
+            .into_iter()
+            .map(|(row, _)| TreeItem::Agent {
+                depth: 0,
+                agent: row,
+            })
+            .collect();
+    }
+    let inputs = rows
+        .into_iter()
+        .map(|(row, info)| TreeInput {
+            scope_key: row.machine_label.clone(),
+            scope_label: info.machine,
+            folder: info.folder,
+            status: row.agent.status,
+            agent: row,
+        })
+        .collect();
+    let mut items = super::folder_tree::build_tree(inputs, collapsed, true);
+    for item in &mut items {
+        if let TreeItem::Agent { depth, agent } = item {
+            agent.agent.depth = *depth;
+        }
+    }
+    items
 }
 
 impl ClientShellState {
@@ -97,18 +156,23 @@ impl ClientShellState {
         if body_height == 0 {
             return;
         }
-        let rows = agent_rows(&self.endpoints, &self.active_endpoint_id, &self.config);
-        let Some(target) = rows
-            .iter()
-            .position(|row| &row.endpoint_id == endpoint_id && row.agent.pane_id == pane_id)
-        else {
+        let items = display_items(
+            &self.endpoints,
+            &self.active_endpoint_id,
+            &self.config,
+            &self.collapsed_groups,
+        );
+        let Some(target) = items.iter().position(|item| {
+            matches!(item, TreeItem::Agent { agent: row, .. }
+                if &row.endpoint_id == endpoint_id && row.agent.pane_id == pane_id)
+        }) else {
             return;
         };
-        let heights = rows
+        let heights = items
             .iter()
-            .map(|row| row.agent.height().min(u16::MAX as usize) as u16)
+            .map(|item| item_height(item).min(u16::MAX as usize) as u16)
             .collect::<Vec<_>>();
-        let mut gaps = vec![self.config.agents.row_gap; rows.len()];
+        let mut gaps = vec![self.config.agents.row_gap; items.len()];
         if let Some(last) = gaps.last_mut() {
             *last = 0;
         }
@@ -122,6 +186,11 @@ impl ClientShellState {
     }
 }
 
+struct TreeInfo {
+    folder: String,
+    machine: String,
+}
+
 struct EndpointAgentRow {
     endpoint_id: ClientEndpointId,
     machine_label: String,
@@ -133,7 +202,7 @@ fn agent_rows(
     endpoints: &[ClientShellEndpoint],
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
-) -> Vec<EndpointAgentRow> {
+) -> Vec<(EndpointAgentRow, TreeInfo)> {
     let mut rendered_rows = endpoints
         .iter()
         .filter_map(|endpoint| {
@@ -156,7 +225,7 @@ fn agent_rows(
         .flatten()
         .collect::<HashMap<_, _>>();
 
-    let rows = super::aggregate_navigation::aggregate_agent_rows(
+    super::aggregate_navigation::aggregate_agent_rows(
         endpoints,
         active_endpoint_id,
         config.agent_panel_sort,
@@ -166,49 +235,28 @@ fn agent_rows(
         let key = (row.endpoint.endpoint_id.clone(), row.agent.pane_id.clone());
         let mut agent = rendered_rows.remove(&key)?;
         agent.focused &= row.endpoint.endpoint_id == active_endpoint_id;
-        let folder = (
-            row.endpoint.endpoint_index,
-            super::agent_sidebar::agent_folder(row.endpoint.snapshot, &row.agent.pane_id),
-        );
         // Herdr names the local machine "Local"; a pane-reported `host` token is the
         // name the user actually knows the machine by.
-        let header_machine = row
+        let machine = row
             .agent
             .tokens
             .iter()
             .find(|(key, _)| key == "host")
             .map(|(_, value)| value.clone())
             .unwrap_or_else(|| row.endpoint.label.to_owned());
+        let info = TreeInfo {
+            folder: super::agent_sidebar::agent_folder(row.endpoint.snapshot, &row.agent.pane_id),
+            machine,
+        };
         Some((
-            (folder, header_machine),
             EndpointAgentRow {
                 endpoint_id: row.endpoint.endpoint_id.clone(),
                 machine_label: row.endpoint.label.to_owned(),
                 stale: row.endpoint.stale(),
                 agent,
             },
+            info,
         ))
     })
-    .collect::<Vec<_>>();
-    let (keys, mut rows): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-    let (keys, machines): (Vec<_>, Vec<_>) = keys.into_iter().unzip();
-    let filtered = endpoints
-        .iter()
-        .filter_map(|endpoint| endpoint.snapshot.as_deref())
-        .any(|snapshot| snapshot.agent_view_label.is_some());
-    if config.agent_panel_sort == crate::config::AgentPanelSortConfig::Folders && !filtered {
-        let mut labels = HashMap::new();
-        for ((scope, _), machine) in keys.iter().zip(machines) {
-            labels.entry(*scope).or_insert(machine);
-        }
-        let multi = labels.len() > 1;
-        let layout = super::agent_sidebar::folder_layout(&keys, |scope| {
-            multi.then(|| labels.get(&scope).cloned()).flatten()
-        });
-        for (row, (header, depth)) in rows.iter_mut().zip(layout) {
-            row.agent.header = header;
-            row.agent.depth = depth;
-        }
-    }
-    rows
+    .collect()
 }
