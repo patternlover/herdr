@@ -1682,3 +1682,69 @@ fn semantic_notifications_use_client_policy_and_stable_navigation_targets() {
     assert!(state.visible_notification.is_none());
     assert_eq!(state.pending_notifications.len(), 1);
 }
+
+fn recent_agent_state() -> ClientShellState {
+    let config = toml::from_str::<Config>(
+        "[keys]\nnext_recent_agent = ['ctrl+tab']\nprevious_recent_agent = ['ctrl+shift+tab']\n",
+    )
+    .expect("recent agent keys");
+    let mut projected = snapshot();
+    let agent = |pane: &str, focused: bool| ClientShellAgent {
+        pane_id: pane.into(),
+        workspace_id: "ws_1".into(),
+        tab_id: "tab_1".into(),
+        name: Some(pane.into()),
+        display_agent: None,
+        agent: Some("pi".into()),
+        title: None,
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: AgentStatus::Idle,
+        state_change_seq: 1,
+        state_labels: Vec::new(),
+        tokens: Vec::new(),
+        focused,
+    };
+    projected.agents = vec![agent("pane_1", true), agent("pane_2", false)];
+    projected.focused_pane_id = Some("pane_1".into());
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    state
+}
+
+fn focused_pane(outcome: &ClientShellInput) -> Option<String> {
+    outcome.actions.iter().find_map(|action| match action {
+        ClientShellAction::Endpoint { request, .. } => match &request.method {
+            crate::api::schema::Method::PaneFocus(target) => Some(target.pane_id.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+#[test]
+fn ctrl_tab_key_event_focuses_the_previous_agent() {
+    let mut state = recent_agent_state();
+    let outcome = state.handle_raw_events(vec![RawInputEvent::Key(
+        crate::input::TerminalKey::new(KeyCode::Tab, KeyModifiers::CONTROL),
+    )]);
+    assert_eq!(
+        focused_pane(&outcome).as_deref(),
+        Some("pane_2"),
+        "actions: {}",
+        outcome.actions.len()
+    );
+}
+
+#[test]
+fn ctrl_tab_kitty_bytes_focus_the_previous_agent() {
+    let mut state = recent_agent_state();
+    let outcome = state.handle_input_bytes(b"\x1b[9;5u");
+    assert_eq!(
+        focused_pane(&outcome).as_deref(),
+        Some("pane_2"),
+        "actions: {}",
+        outcome.actions.len()
+    );
+}

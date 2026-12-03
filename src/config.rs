@@ -459,3 +459,24 @@ command = "echo one"
         assert_eq!(drawn.ui.host_cursor, HostCursorModeConfig::Drawn);
     }
 }
+
+#[cfg(test)]
+mod recent_agent_profile_tests {
+    use super::*;
+
+    #[test]
+    fn recent_agent_keys_survive_the_keybinding_profile() {
+        let config: Config = toml::from_str(
+            "[keys]\nnext_recent_agent = ['ctrl+tab']\nprevious_recent_agent = ['ctrl+shift+tab']\n",
+        )
+        .unwrap();
+        assert!(!config.keybinds().next_recent_agent.bindings.is_empty());
+        let profile = config.local_keybindings_profile_toml().unwrap();
+        let restored = keybindings_from_profile_toml(&profile).unwrap();
+        assert!(
+            !restored.keybinds.next_recent_agent.bindings.is_empty(),
+            "profile lost next_recent_agent:\n{profile}"
+        );
+        assert!(!restored.keybinds.previous_recent_agent.bindings.is_empty());
+    }
+}

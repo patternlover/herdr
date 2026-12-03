@@ -2839,3 +2839,36 @@ fn navigator_foreign_workspace_heading_keeps_the_workspace_target() {
         }] if activated == &endpoint_id && workspace_id == "ws_1"
     ));
 }
+
+#[test]
+fn ctrl_tab_recent_agent_with_two_machines() {
+    let (mut state, _remote) = state_with_scrollable_agents();
+    let config: Config = toml::from_str(
+        "[keys]\nnext_recent_agent = ['ctrl+tab']\nprevious_recent_agent = ['ctrl+shift+tab']\n",
+    )
+    .unwrap();
+    state.config = ClientShellConfig::from_config(&config);
+    state.compose(100, 28).unwrap();
+    let outcome = state.handle_raw_events(vec![RawInputEvent::Key(
+        crate::input::TerminalKey::new(KeyCode::Tab, KeyModifiers::CONTROL),
+    )]);
+    let described = outcome
+        .actions
+        .iter()
+        .map(|action| match action {
+            ClientShellAction::ActivateEndpoint {
+                endpoint_id,
+                target,
+            } => {
+                format!("activate {endpoint_id:?} {target:?}")
+            }
+            ClientShellAction::Endpoint { request, .. } => format!("request {:?}", request.method),
+            _ => "other".to_string(),
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        described.iter().any(|line| line.contains("pane_2")),
+        "actions: {described:?}, requests: {}",
+        outcome.requests.len()
+    );
+}
