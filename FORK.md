@@ -36,7 +36,13 @@ Browser-style agent switching: `next_recent_agent` (e.g. `ctrl+tab`) jumps to th
 used before the current one, across machines; pressing it again within 1.2 s walks
 further back through the history, and the agent you land on becomes the most recent one
 once you pause. `previous_recent_agent` (e.g. `ctrl+shift+tab`) walks the other way.
-Both are unset by default.
+Both are unset by default. Ghostty on macOS never forwards `ctrl+tab` (AppKit owns
+"Show Next Tab", and `unbind` does not remove it), so send the sequence explicitly:
+
+```text
+keybind = ctrl+tab=text:\x1b[9;5u
+keybind = ctrl+shift+tab=text:\x1b[9;6u
+```
 
 Every other mode renders exactly like upstream. The header toggle only cycles through
 `folders` when the config sets it; otherwise it keeps the stock `grouped`/`priority`
