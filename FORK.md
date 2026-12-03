@@ -36,8 +36,15 @@ Browser-style agent switching: `next_recent_agent` (e.g. `ctrl+tab`) jumps to th
 used before the current one, across machines; pressing it again within 1.2 s walks
 further back through the history, and the agent you land on becomes the most recent one
 once you pause. `previous_recent_agent` (e.g. `ctrl+shift+tab`) walks the other way.
-Both are unset by default. Ghostty on macOS never forwards `ctrl+tab` (AppKit owns
-"Show Next Tab", and `unbind` does not remove it), so send the sequence explicitly:
+Both are unset by default. On macOS, `ctrl+tab` is AppKit's "Show Next Tab" and never
+reaches Ghostty, even with `unbind`. Move those menu items elsewhere (titles are
+localized: on an Italian system they are "Mostra pannello successivo/precedente"), quit
+and reopen Ghostty, then have Ghostty send the sequence:
+
+```bash
+defaults write com.mitchellh.ghostty NSUserKeyEquivalents \
+  '{ "Show Next Tab" = "@~^$]"; "Show Previous Tab" = "@~^$["; }'
+```
 
 ```text
 keybind = ctrl+tab=text:\x1b[9;5u
