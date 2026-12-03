@@ -1,0 +1,63 @@
+# herdr — folder sidebar fork
+
+Personal fork of [herdrdev/herdr](https://github.com/herdrdev/herdr), based on the
+`v0.9.5` release. Not affiliated with or endorsed by upstream. Last updated 2026-12-03.
+
+The changes are client-side only: the wire protocol is unchanged, so this build talks
+to stock herdr 0.9.5 servers (local or over SSH).
+
+## What it adds
+
+`agent_panel_sort = "folders"` turns the Agent panel into a tree:
+
+```text
+ ▾ mac
+   ▾ ~/dev
+     ▾ /ambient-harness
+       ◐ harness
+         ├ ◐ explore repo
+         └ ○ reviewer
+     ○ gift_mdv
+ ▸ serverlover ○ 1
+```
+
+- One row per machine, then the panes' working directories as a file tree: subfolders
+  first (alphabetical), then the agents that run in the folder itself.
+- Machine and folder rows collapse on click. A collapsed row shows how many agents it
+  hides, in the colour of the most urgent state. Collapsed rows persist with the other
+  client preferences.
+- The machine row uses a pane's `host` metadata token when present, so the local machine
+  reads as its name instead of `Local`.
+- A pane can report its subagents in a `subagents` token (`state:label` entries
+  separated by `|`, states `working`/`blocked`/`done`/`idle`); they render indented under
+  the agent.
+
+Every other mode renders exactly like upstream. The header toggle only cycles through
+`folders` when the config sets it; otherwise it keeps the stock `grouped`/`priority`
+toggle.
+
+## Build and install
+
+Requirements: rustup (the repo pins Rust 1.96.1) and Zig 0.16.0.
+
+```bash
+git clone -b folder-sidebar https://github.com/patternlover/herdr.git herdr-fork
+cd herdr-fork
+ZIG=/path/to/zig-0.16.0/zig cargo build --release --locked
+cp ~/.local/bin/herdr ~/.local/bin/herdr.stock   # keep the stock binary
+cp target/release/herdr ~/.local/bin/herdr
+```
+
+Then in `~/.config/herdr/config.toml`:
+
+```toml
+[ui]
+agent_panel_sort = "folders"
+```
+
+To try it next to an installed herdr instead, `./try.sh` runs this build as an extra
+client of the running server, with its own config (`~/.config/herdr-fork/`) and state
+(`~/.local/state/herdr-fork/`).
+
+Stock herdr rejects `"folders"` in its config, so set it only where this build runs.
+Installing a herdr update replaces the binary with upstream again.
