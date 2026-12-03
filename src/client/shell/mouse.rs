@@ -2028,6 +2028,9 @@ impl ClientShellState {
                             crate::config::AgentPanelSortConfig::Priority
                         }
                         crate::config::AgentPanelSortConfig::Priority => {
+                            crate::config::AgentPanelSortConfig::Folders
+                        }
+                        crate::config::AgentPanelSortConfig::Folders => {
                             crate::config::AgentPanelSortConfig::Spaces
                         }
                     };

@@ -99,6 +99,8 @@ pub enum AgentPanelSortConfig {
     #[serde(alias = "workspaces")]
     Spaces,
     Priority,
+    /// Group agents by pane working directory, with indented folder headers.
+    Folders,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

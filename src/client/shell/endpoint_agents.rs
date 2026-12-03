@@ -70,7 +70,7 @@ pub(super) fn render_expanded(
         config,
         agent_scroll,
         hits,
-        |row| row.agent.rows.len(),
+        |row| row.agent.height(),
         |buffer, rect, row, hits| {
             super::agent_sidebar::render_agent_row(buffer, rect, &row.agent, config);
             if row.stale {
@@ -106,7 +106,7 @@ impl ClientShellState {
         };
         let heights = rows
             .iter()
-            .map(|row| row.agent.rows.len().max(1).min(u16::MAX as usize) as u16)
+            .map(|row| row.agent.height().min(u16::MAX as usize) as u16)
             .collect::<Vec<_>>();
         let mut gaps = vec![self.config.agents.row_gap; rows.len()];
         if let Some(last) = gaps.last_mut() {
@@ -156,7 +156,7 @@ fn agent_rows(
         .flatten()
         .collect::<HashMap<_, _>>();
 
-    super::aggregate_navigation::aggregate_agent_rows(
+    let rows = super::aggregate_navigation::aggregate_agent_rows(
         endpoints,
         active_endpoint_id,
         config.agent_panel_sort,
@@ -166,12 +166,49 @@ fn agent_rows(
         let key = (row.endpoint.endpoint_id.clone(), row.agent.pane_id.clone());
         let mut agent = rendered_rows.remove(&key)?;
         agent.focused &= row.endpoint.endpoint_id == active_endpoint_id;
-        Some(EndpointAgentRow {
-            endpoint_id: row.endpoint.endpoint_id.clone(),
-            machine_label: row.endpoint.label.to_owned(),
-            stale: row.endpoint.stale(),
-            agent,
-        })
+        let folder = (
+            row.endpoint.endpoint_index,
+            super::agent_sidebar::agent_folder(row.endpoint.snapshot, &row.agent.pane_id),
+        );
+        // Herdr names the local machine "Local"; a pane-reported `host` token is the
+        // name the user actually knows the machine by.
+        let header_machine = row
+            .agent
+            .tokens
+            .iter()
+            .find(|(key, _)| key == "host")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_else(|| row.endpoint.label.to_owned());
+        Some((
+            (folder, header_machine),
+            EndpointAgentRow {
+                endpoint_id: row.endpoint.endpoint_id.clone(),
+                machine_label: row.endpoint.label.to_owned(),
+                stale: row.endpoint.stale(),
+                agent,
+            },
+        ))
     })
-    .collect()
+    .collect::<Vec<_>>();
+    let (keys, mut rows): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+    let (keys, machines): (Vec<_>, Vec<_>) = keys.into_iter().unzip();
+    let filtered = endpoints
+        .iter()
+        .filter_map(|endpoint| endpoint.snapshot.as_deref())
+        .any(|snapshot| snapshot.agent_view_label.is_some());
+    if config.agent_panel_sort == crate::config::AgentPanelSortConfig::Folders && !filtered {
+        let mut labels = HashMap::new();
+        for ((scope, _), machine) in keys.iter().zip(machines) {
+            labels.entry(*scope).or_insert(machine);
+        }
+        let multi = labels.len() > 1;
+        let layout = super::agent_sidebar::folder_layout(&keys, |scope| {
+            multi.then(|| labels.get(&scope).cloned()).flatten()
+        });
+        for (row, (header, depth)) in rows.iter_mut().zip(layout) {
+            row.agent.header = header;
+            row.agent.depth = depth;
+        }
+    }
+    rows
 }

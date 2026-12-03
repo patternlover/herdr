@@ -169,6 +169,19 @@ fn sort_aggregate_rows(
             )
         });
     }
+    if sort == crate::config::AgentPanelSortConfig::Folders {
+        // Rows arrive grouped by endpoint; keep that grouping and the space order
+        // inside one folder (stable sort).
+        rows.sort_by_cached_key(|row| {
+            (
+                row.endpoint.endpoint_index,
+                super::agent_sidebar::folder_sort_key(&super::agent_sidebar::agent_folder(
+                    row.endpoint.snapshot,
+                    &row.agent.pane_id,
+                )),
+            )
+        });
+    }
 }
 
 struct ClientAgentViewEntry<'a> {
