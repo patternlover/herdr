@@ -262,10 +262,6 @@ pub struct TerminalConfig {
     pub new_cwd: NewTerminalCwdConfig,
     /// Render Kitty graphics in compatible outer terminals. Default: true.
     pub kitty_graphics: Option<bool>,
-    /// Fork: one workspace per folder. When a shell changes folder (Git checkout
-    /// root, else the directory), its pane moves to that folder's workspace.
-    /// Default: false.
-    pub folder_workspaces: bool,
 }
 
 #[derive(Debug, Deserialize)]

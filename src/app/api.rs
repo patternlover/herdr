@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 mod agent_view;
 mod agents;
 mod env;
-mod folder_workspaces;
 mod integrations;
 mod layouts;
 mod panes;
@@ -351,7 +350,6 @@ impl App {
                 None
             };
         let terminal_cwd_reported = matches!(ev, AppEvent::TerminalCwdReported { .. });
-        let folder_workspace_move = self.folder_workspace_candidate(&ev);
         let previous_toast = self.state.toast.clone();
         let mut pane_updates = self.state.handle_app_event(ev);
         if update_ready.is_some() {
@@ -377,9 +375,6 @@ impl App {
             }
         }
         self.sync_full_lifecycle_authority_detection_pauses();
-        if let Some(candidate) = folder_workspace_move {
-            self.apply_folder_workspace_move(candidate);
-        }
         if terminal_cwd_reported {
             self.request_git_identity_refresh(Instant::now());
             self.render_dirty.request_generic();
