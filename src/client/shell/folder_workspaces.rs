@@ -82,7 +82,10 @@ pub(super) fn folder_workspaces(
                     .is_some_and(|pane_id| pane_ids.iter().any(|candidate| candidate == pane_id));
             FolderWorkspace {
                 label: folder_label(&folder),
-                branch: branches.get(&folder).cloned(),
+                branch: branches
+                    .get(&folder)
+                    .cloned()
+                    .or_else(|| agent_branch_token(snapshot, &pane_ids)),
                 folder,
                 status,
                 focused,
@@ -146,6 +149,22 @@ fn pane_folder(snapshot: &ClientShellSnapshot, pane: &ClientShellPane) -> Option
                 .filter(|cwd| !cwd.trim().is_empty())
                 .map(display_folder)
         })
+}
+
+/// Branch reported by an agent of the folder in its `branch` metadata token. The
+/// endpoint computes `workspace.branch` only for the workspace's own folder, so a tab
+/// in another repo of the same workspace has no branch otherwise.
+fn agent_branch_token(snapshot: &ClientShellSnapshot, pane_ids: &[String]) -> Option<String> {
+    pane_ids.iter().find_map(|pane_id| {
+        snapshot
+            .agents
+            .iter()
+            .find(|agent| &agent.pane_id == pane_id)?
+            .tokens
+            .iter()
+            .find(|(key, value)| key == "branch" && !value.trim().is_empty())
+            .map(|(_, value)| value.clone())
+    })
 }
 
 /// Branch per folder, taken from the workspace that lives in it.
@@ -305,6 +324,17 @@ mod tests {
         assert_eq!(rows[1].pane_ids, ["pane_3"]);
         assert!(rows[0].focused);
         assert!(!rows[1].focused);
+    }
+
+    #[test]
+    fn an_agent_branch_token_fills_folders_the_workspace_does_not_cover() {
+        let mut snapshot = real_case();
+        snapshot.agents[1].tokens = vec![("branch".into(), "main".into())];
+        // The workspace's own branch wins over a token in its own folder.
+        snapshot.agents[0].tokens = vec![("branch".into(), "other".into())];
+        let rows = folder_workspaces(&snapshot, true);
+        assert_eq!(rows[0].branch.as_deref(), Some("folder-sidebar"));
+        assert_eq!(rows[1].branch.as_deref(), Some("main"));
     }
 
     #[test]
