@@ -330,6 +330,7 @@ pub(super) fn render_shell(
         hits.new_workspace = Rect::default();
         hits.machines.clear();
         hits.workspaces.clear();
+        hits.folder_workspaces.clear();
         hits.agents.clear();
         hits.endpoint_agents.clear();
         hits.folder_toggles.clear();

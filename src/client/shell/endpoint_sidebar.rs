@@ -272,7 +272,18 @@ pub(super) fn render_expanded(
             endpoint: usize,
             entry: WorkspaceEntry,
         },
+        Folder {
+            endpoint: usize,
+            index: usize,
+        },
     }
+    // In folders mode the panel lists one row per pane folder instead of the real
+    // workspaces: a client-side view, the workspaces themselves are untouched.
+    let folders_mode = super::folder_workspaces::folders_panel(
+        config,
+        active_snapshot.and_then(|snapshot| snapshot.agent_view_label.as_deref()),
+    );
+    let mut endpoint_folders = vec![None; state.endpoints.len()];
     let mut rows = Vec::new();
     for (endpoint_index, endpoint) in state.endpoints.iter().enumerate() {
         rows.push(Row::Endpoint(endpoint_index));
@@ -280,6 +291,18 @@ pub(super) fn render_expanded(
             continue;
         }
         if let Some(snapshot) = endpoint.snapshot.as_deref() {
+            if folders_mode {
+                let folders = super::folder_workspaces::folder_workspaces(
+                    snapshot,
+                    &endpoint.endpoint_id == state.active_endpoint_id,
+                );
+                rows.extend((0..folders.len()).map(|index| Row::Folder {
+                    endpoint: endpoint_index,
+                    index,
+                }));
+                endpoint_folders[endpoint_index] = Some(folders);
+                continue;
+            }
             let collapsed_groups = collapsed_groups_for_endpoint(state, &endpoint.endpoint_id)
                 .unwrap_or(&empty_collapsed_groups);
             rows.extend(
@@ -292,6 +315,12 @@ pub(super) fn render_expanded(
             );
         }
     }
+    let folder_at = |endpoint: usize, index: usize| {
+        endpoint_folders
+            .get(endpoint)
+            .and_then(|folders| folders.as_ref())
+            .and_then(|folders| folders.get(index))
+    };
     let body = Rect::new(
         workspace_area.x,
         workspace_area.y.saturating_add(WORKSPACE_HEADER_ROWS),
@@ -332,6 +361,14 @@ pub(super) fn render_expanded(
                     })
                     .unwrap_or(1)
             }
+            Row::Folder { endpoint, index } => folder_at(*endpoint, *index)
+                .map(|folder| {
+                    (super::folder_workspaces::rows(folder, &config.spaces)
+                        .len()
+                        .max(1)
+                        .min(u16::MAX as usize)) as u16
+                })
+                .unwrap_or(1),
         })
         .collect::<Vec<_>>();
     let gaps = rows
@@ -345,6 +382,13 @@ pub(super) fn render_expanded(
                     entry,
                 }),
             ) if endpoint == next_endpoint => u16::from(!entry.indented) * config.spaces.row_gap,
+            (
+                Row::Folder { endpoint, .. },
+                Some(Row::Folder {
+                    endpoint: next_endpoint,
+                    ..
+                }),
+            ) if endpoint == next_endpoint => config.spaces.row_gap,
             _ => 0,
         })
         .collect::<Vec<_>>();
@@ -371,6 +415,13 @@ pub(super) fn render_expanded(
                                 })
                         }
                     })
+            }
+            // Keyboard workspace navigation stays on real workspaces, so only the
+            // focused pane can reveal a folder row.
+            Row::Folder { endpoint, index } => {
+                !reveal_navigation
+                    && &state.endpoints[*endpoint].endpoint_id == state.active_endpoint_id
+                    && folder_at(*endpoint, *index).is_some_and(|folder| folder.focused)
             }
             Row::Endpoint(_) => false,
         });
@@ -504,6 +555,61 @@ pub(super) fn render_expanded(
                     indented: entry.indented,
                     group_toggle,
                 });
+                y = y
+                    .saturating_add(height)
+                    .saturating_add(gaps.get(row_index).copied().unwrap_or(0));
+            }
+            Row::Folder { endpoint, index } => {
+                let endpoint_index = *endpoint;
+                let endpoint = &state.endpoints[endpoint_index];
+                let Some(folder) = folder_at(endpoint_index, *index) else {
+                    continue;
+                };
+                let tokens = super::folder_workspaces::rows(folder, &config.spaces);
+                let height = (tokens.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
+                if y.saturating_add(height) > body.bottom() {
+                    break;
+                }
+                let rect = Rect::new(body.x, y, content_width, height);
+                let nested = Rect::new(
+                    rect.x.saturating_add(2),
+                    rect.y,
+                    rect.width.saturating_sub(2),
+                    rect.height,
+                );
+                super::sidebar::render_workspace_rows(
+                    buffer,
+                    nested,
+                    folder.status,
+                    config.status_indicators,
+                    &WorkspaceEntry {
+                        index: 0,
+                        indented: false,
+                        last_child: false,
+                    },
+                    tokens,
+                    &endpoint.endpoint_id == state.active_endpoint_id && folder.focused,
+                    // Workspace selection stays on real workspaces.
+                    false,
+                    state.selected_workspace_id.is_some(),
+                    false,
+                    palette,
+                );
+                if endpoint.status != ClientEndpointStatus::Online {
+                    buffer.set_style(
+                        rect,
+                        Style::default()
+                            .fg(palette.overlay0)
+                            .add_modifier(Modifier::DIM),
+                    );
+                }
+                // A folder row is not a real workspace: it only focuses a pane, so it
+                // never starts a workspace drag or opens the workspace context menu.
+                hits.folder_workspaces.push((
+                    rect,
+                    endpoint.endpoint_id.clone(),
+                    folder.pane_ids.first().cloned().unwrap_or_default(),
+                ));
                 y = y
                     .saturating_add(height)
                     .saturating_add(gaps.get(row_index).copied().unwrap_or(0));

@@ -2872,3 +2872,227 @@ fn ctrl_tab_recent_agent_with_two_machines() {
         outcome.requests.len()
     );
 }
+
+/// One real workspace labelled `workspace-one`, three tabs, panes in two folders.
+fn folder_panel_snapshot() -> ClientShellSnapshot {
+    use crate::api::schema::AgentStatus;
+
+    let home = "/Users/edo";
+    let mut snapshot = snapshot();
+    snapshot.workspaces[0].label = "workspace-one".into();
+    snapshot.workspaces[0].new_workspace_cwd = format!("{home}/dev/ambient-harness");
+    snapshot.workspaces[0].branch = Some("folder-sidebar".into());
+    let workspace_id = snapshot.workspaces[0].workspace_id.clone();
+    let mut tabs = Vec::new();
+    for number in 1..=3 {
+        let mut tab = snapshot.tabs[0].clone();
+        tab.tab_id = format!("tab_{number}");
+        tab.number = number;
+        tab.focused = number == 1;
+        tab.workspace_id = workspace_id.clone();
+        tabs.push(tab);
+    }
+    snapshot.tabs = tabs;
+    let mut panes = Vec::new();
+    for (number, folder) in [
+        (1, "ambient-harness"),
+        (2, "ambient-harness"),
+        (3, "serverlover"),
+    ] {
+        panes.push(ClientShellPane {
+            pane_id: format!("pane_{number}"),
+            workspace_id: workspace_id.clone(),
+            tab_id: format!("tab_{number}"),
+            label: None,
+            cwd: Some(format!("{home}/dev/{folder}")),
+            foreground_cwd: None,
+            focused: number == 1,
+            right_click_passthrough: false,
+        });
+    }
+    snapshot.panes = panes;
+    snapshot.focused_pane_id = Some("pane_1".into());
+    snapshot.focused_tab_id = Some("tab_1".into());
+    snapshot.agents = [
+        ("pane_1", AgentStatus::Working),
+        ("pane_3", AgentStatus::Idle),
+    ]
+    .into_iter()
+    .map(|(pane_id, status)| ClientShellAgent {
+        pane_id: pane_id.into(),
+        workspace_id: workspace_id.clone(),
+        tab_id: "tab_1".into(),
+        name: Some(pane_id.into()),
+        display_agent: None,
+        agent: Some("pi".into()),
+        title: None,
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: status,
+        state_change_seq: 1,
+        state_labels: Vec::new(),
+        tokens: Vec::new(),
+        focused: pane_id == "pane_1",
+    })
+    .collect();
+    snapshot
+}
+
+fn sidebar_body_lines(state: &ClientShellState, frame: &FrameData) -> Vec<String> {
+    let body = state.hits.workspace_body;
+    frame_rows(frame)
+        .into_iter()
+        .skip(body.y as usize)
+        .take(body.height as usize)
+        .map(|row| {
+            row.chars()
+                .skip(body.x as usize)
+                .take(body.width as usize)
+                .collect::<String>()
+        })
+        .collect()
+}
+
+#[test]
+fn folders_mode_lists_pane_folders_in_the_machines_panel() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(folder_panel_snapshot()));
+    state.set_pane_surface(surface());
+
+    let frame = state.compose(100, 28).expect("default machines panel");
+    let default_rows = sidebar_body_lines(&state, &frame);
+    assert!(
+        default_rows.iter().any(|row| row.contains("workspace-one")),
+        "default rows: {default_rows:?}"
+    );
+    assert!(
+        !default_rows
+            .iter()
+            .any(|row| row.contains("ambient-harness")),
+        "default rows: {default_rows:?}"
+    );
+
+    state.config.agent_panel_sort = crate::config::AgentPanelSortConfig::Folders;
+    let frame = state.compose(100, 28).expect("folder machines panel");
+    let rows = sidebar_body_lines(&state, &frame);
+    assert!(
+        !rows.iter().any(|row| row.contains("workspace-one")),
+        "folder rows: {rows:?}"
+    );
+    let ambient = rows
+        .iter()
+        .position(|row| row.contains("ambient-harness"))
+        .unwrap_or_else(|| panic!("ambient-harness row missing: {rows:?}"));
+    let server = rows
+        .iter()
+        .position(|row| row.contains("serverlover"))
+        .unwrap_or_else(|| panic!("serverlover row missing: {rows:?}"));
+    assert!(ambient < server, "tree order: {rows:?}");
+    // Only the folder the workspace itself sits in knows its branch.
+    assert!(
+        rows[ambient + 1].contains("folder-sidebar"),
+        "branch line: {rows:?}"
+    );
+    assert!(
+        !rows[server + 1..]
+            .iter()
+            .any(|row| row.contains("folder-sidebar")),
+        "branch leaked to another folder: {rows:?}"
+    );
+}
+
+#[test]
+fn clicking_a_folder_row_focuses_a_pane_in_that_folder() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.config.agent_panel_sort = crate::config::AgentPanelSortConfig::Folders;
+    state.set_snapshot(Box::new(folder_panel_snapshot()));
+    state.set_pane_surface(surface());
+    state.compose(100, 28).expect("folder machines panel");
+    // Folder rows never behave like real workspaces.
+    assert!(state.hits.workspaces.is_empty());
+    let folder_rect = |state: &ClientShellState, pane_id: &str| {
+        state
+            .hits
+            .folder_workspaces
+            .iter()
+            .find(|(_, _, fallback)| fallback == pane_id)
+            .map(|(rect, _, _)| *rect)
+            .unwrap_or_else(|| panic!("no folder row for {pane_id}"))
+    };
+    let serverlover = folder_rect(&state, "pane_3");
+    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: serverlover.x + 3,
+        row: serverlover.y,
+        modifiers: KeyModifiers::empty(),
+    })]);
+    let [ClientShellAction::Endpoint { request, .. }] = outcome.actions.as_slice() else {
+        panic!("folder click should focus a pane: {:?}", outcome.actions);
+    };
+    assert!(matches!(
+        &request.method,
+        crate::api::schema::Method::PaneFocus(target) if target.pane_id == "pane_3"
+    ));
+
+    // The folder that already holds the focused pane does nothing.
+    let ambient = folder_rect(&state, "pane_1");
+    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: ambient.x + 3,
+        row: ambient.y,
+        modifiers: KeyModifiers::empty(),
+    })]);
+    assert!(outcome.actions.is_empty(), "actions: {:?}", outcome.actions);
+    assert!(outcome.requests.is_empty());
+}
+
+#[test]
+fn folders_mode_lists_pane_folders_under_each_machine() {
+    let mut config = Config::default();
+    config.ui.agent_panel_sort = crate::config::AgentPanelSortConfig::Folders;
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    let profile = remote_profile();
+    let endpoint_id = ClientEndpointId::Ssh(profile.id.clone());
+    state.set_endpoint_catalog(&[profile]);
+    state.set_endpoint_status(&endpoint_id, ClientEndpointStatus::Online);
+    state.set_snapshot(Box::new(folder_panel_snapshot()));
+    state.set_pane_surface(surface());
+
+    let mut remote = folder_panel_snapshot();
+    remote.boot_id = "remote-boot".into();
+    remote.workspaces[0].label = "remote-workspace".into();
+    remote.workspaces[0].branch = None;
+    for pane in &mut remote.panes {
+        pane.cwd = Some("/srv/data".into());
+    }
+    remote.agents.clear();
+    state.set_endpoint_snapshot(&endpoint_id, Box::new(remote));
+
+    let frame = state.compose(100, 28).expect("combined endpoint frame");
+    let rows = sidebar_body_lines(&state, &frame);
+    assert!(
+        rows.iter().any(|row| row.contains("Local")),
+        "machine rows: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("Build")),
+        "machine rows: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("ambient-harness")),
+        "local folder row: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("serverlover")),
+        "local folder row: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("data")),
+        "remote folder row: {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|row| row.contains("workspace-one"))
+            && !rows.iter().any(|row| row.contains("remote-workspace")),
+        "workspace labels must be replaced in folders mode: {rows:?}"
+    );
+}

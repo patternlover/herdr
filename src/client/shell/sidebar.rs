@@ -226,7 +226,24 @@ pub(crate) fn render_sidebar(
             .add_modifier(Modifier::BOLD),
     );
 
-    let entries = workspace_entries(snapshot, state.collapsed_groups);
+    // In folders mode the panel lists one row per pane folder instead of the real
+    // workspaces: a client-side view, the workspaces themselves are untouched.
+    enum SidebarItem {
+        Workspace(WorkspaceEntry),
+        Folder(usize),
+    }
+    let folders =
+        super::folder_workspaces::folders_panel(config, snapshot.agent_view_label.as_deref())
+            .then(|| super::folder_workspaces::folder_workspaces(snapshot, true));
+    let entries = match &folders {
+        Some(folders) => (0..folders.len())
+            .map(SidebarItem::Folder)
+            .collect::<Vec<_>>(),
+        None => workspace_entries(snapshot, state.collapsed_groups)
+            .into_iter()
+            .map(SidebarItem::Workspace)
+            .collect(),
+    };
     let body = Rect::new(
         workspace_area.x,
         workspace_area.y.saturating_add(WORKSPACE_HEADER_ROWS),
@@ -238,8 +255,8 @@ pub(crate) fn render_sidebar(
     hits.workspace_body = body;
     let row_heights = entries
         .iter()
-        .map(|entry| {
-            snapshot
+        .map(|entry| match entry {
+            SidebarItem::Workspace(entry) => snapshot
                 .workspaces
                 .get(entry.index)
                 .map(|workspace| {
@@ -253,16 +270,27 @@ pub(crate) fn render_sidebar(
                     .max(1)
                     .min(u16::MAX as usize) as u16
                 })
-                .unwrap_or(1)
+                .unwrap_or(1),
+            SidebarItem::Folder(index) => folders
+                .as_ref()
+                .and_then(|folders| folders.get(*index))
+                .map(|folder| {
+                    super::folder_workspaces::rows(folder, &config.spaces)
+                        .len()
+                        .max(1)
+                        .min(u16::MAX as usize) as u16
+                })
+                .unwrap_or(1),
         })
         .collect::<Vec<_>>();
     let gaps = entries
         .iter()
         .enumerate()
         .map(|(index, _)| {
-            entries
-                .get(index + 1)
-                .map_or(0, |next| u16::from(!next.indented) * config.spaces.row_gap)
+            entries.get(index + 1).map_or(0, |next| match next {
+                SidebarItem::Workspace(next) => u16::from(!next.indented) * config.spaces.row_gap,
+                SidebarItem::Folder(_) => config.spaces.row_gap,
+            })
         })
         .collect::<Vec<_>>();
     let mut metrics = super::scroll::list_scroll_metrics(
@@ -272,10 +300,13 @@ pub(crate) fn render_sidebar(
         *state.workspace_scroll,
     );
     if !body.is_empty() && std::mem::take(state.reveal_focused_workspace) {
-        if let Some(target) = entries
-            .iter()
-            .position(|entry| snapshot.workspaces[entry.index].focused)
-        {
+        if let Some(target) = entries.iter().position(|entry| match entry {
+            SidebarItem::Workspace(entry) => snapshot.workspaces[entry.index].focused,
+            SidebarItem::Folder(index) => folders
+                .as_ref()
+                .and_then(|folders| folders.get(*index))
+                .is_some_and(|folder| folder.focused),
+        }) {
             *state.workspace_scroll = super::scroll::list_scroll_start_to_reveal(
                 &row_heights,
                 &gaps,
@@ -300,58 +331,104 @@ pub(crate) fn render_sidebar(
     let content_width = body.width.saturating_sub(u16::from(show_scrollbar));
     let mut y = body.y;
     for (entry_position, entry) in entries.iter().enumerate().skip(*state.workspace_scroll) {
-        let Some(workspace) = snapshot.workspaces.get(entry.index) else {
-            continue;
+        let row_height = match entry {
+            SidebarItem::Workspace(entry) => {
+                let Some(workspace) = snapshot.workspaces.get(entry.index) else {
+                    continue;
+                };
+                let status =
+                    displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
+                let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
+                let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
+                if y.saturating_add(row_height) > body.bottom() {
+                    break;
+                }
+                let rect = Rect::new(body.x, y, content_width, row_height);
+                let selected = state.selected_workspace_id.is_some_and(|target| {
+                    target.matches(state.active_endpoint_id, &workspace.workspace_id)
+                });
+                let dragged = state.dragged_workspace_id == Some(workspace.workspace_id.as_str());
+                if selected {
+                    buffer.set_style(rect, Style::default().bg(palette.selection_bg));
+                } else if dragged {
+                    buffer.set_style(rect, Style::default().bg(palette.surface1));
+                } else if workspace.focused {
+                    buffer.set_style(rect, Style::default().bg(palette.active_row_bg));
+                }
+                render_workspace_rows(
+                    buffer,
+                    rect,
+                    status,
+                    config.status_indicators,
+                    entry,
+                    rows,
+                    workspace.focused,
+                    selected,
+                    state.selected_workspace_id.is_some(),
+                    dragged,
+                    palette,
+                );
+                let group_toggle = render_parent_group_toggle(
+                    buffer,
+                    rect,
+                    snapshot,
+                    entry.index,
+                    state.collapsed_groups,
+                    palette,
+                );
+                hits.workspaces.push(WorkspaceHit {
+                    rect,
+                    endpoint_id: ClientEndpointId::Local,
+                    workspace_id: workspace.workspace_id.clone(),
+                    indented: entry.indented,
+                    group_toggle,
+                });
+                row_height
+            }
+            SidebarItem::Folder(index) => {
+                let Some(folder) = folders.as_ref().and_then(|folders| folders.get(*index)) else {
+                    continue;
+                };
+                let rows = super::folder_workspaces::rows(folder, &config.spaces);
+                let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
+                if y.saturating_add(row_height) > body.bottom() {
+                    break;
+                }
+                let rect = Rect::new(body.x, y, content_width, row_height);
+                render_workspace_rows(
+                    buffer,
+                    rect,
+                    folder.status,
+                    config.status_indicators,
+                    &WorkspaceEntry {
+                        index: 0,
+                        indented: false,
+                        last_child: false,
+                    },
+                    rows,
+                    folder.focused,
+                    // Workspace selection stays on real workspaces.
+                    false,
+                    state.selected_workspace_id.is_some(),
+                    false,
+                    palette,
+                );
+                // A folder row is not a real workspace: it only focuses a pane, so it
+                // never starts a workspace drag or opens the workspace context menu.
+                hits.folder_workspaces.push((
+                    rect,
+                    ClientEndpointId::Local,
+                    folder.pane_ids.first().cloned().unwrap_or_default(),
+                ));
+                row_height
+            }
         };
-        let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
-        let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
-        let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
-        if y.saturating_add(row_height) > body.bottom() {
-            break;
-        }
-        let rect = Rect::new(body.x, y, content_width, row_height);
-        let selected = state.selected_workspace_id.is_some_and(|target| {
-            target.matches(state.active_endpoint_id, &workspace.workspace_id)
-        });
-        let dragged = state.dragged_workspace_id == Some(workspace.workspace_id.as_str());
-        if selected {
-            buffer.set_style(rect, Style::default().bg(palette.selection_bg));
-        } else if dragged {
-            buffer.set_style(rect, Style::default().bg(palette.surface1));
-        } else if workspace.focused {
-            buffer.set_style(rect, Style::default().bg(palette.active_row_bg));
-        }
-        render_workspace_rows(
-            buffer,
-            rect,
-            status,
-            config.status_indicators,
-            entry,
-            rows,
-            workspace.focused,
-            selected,
-            state.selected_workspace_id.is_some(),
-            dragged,
-            palette,
-        );
-        let group_toggle = render_parent_group_toggle(
-            buffer,
-            rect,
-            snapshot,
-            entry.index,
-            state.collapsed_groups,
-            palette,
-        );
-        hits.workspaces.push(WorkspaceHit {
-            rect,
-            endpoint_id: ClientEndpointId::Local,
-            workspace_id: workspace.workspace_id.clone(),
-            indented: entry.indented,
-            group_toggle,
-        });
         let gap = entries
             .get(entry_position + 1)
-            .map_or(0, |next| u16::from(!next.indented) * config.spaces.row_gap);
+            .map_or(0, |next| match next {
+                SidebarItem::Workspace(next) => u16::from(!next.indented) * config.spaces.row_gap,
+                SidebarItem::Folder(_) => config.spaces.row_gap,
+            });
         y = y.saturating_add(row_height + gap);
     }
 

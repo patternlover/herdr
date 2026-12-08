@@ -78,6 +78,64 @@ impl ClientShellState {
         true
     }
 
+    /// Click on a folder row of the machines panel: focus a pane of that folder. The
+    /// focused pane wins, then the most recently used agent of the folder, then the
+    /// first agent pane and finally the pane the row fell back to.
+    pub(super) fn handle_folder_workspace_click(
+        &mut self,
+        point: (u16, u16),
+        outcome: &mut ClientShellInput,
+    ) -> bool {
+        let Some((endpoint_id, fallback_pane_id)) = self
+            .hits
+            .folder_workspaces
+            .iter()
+            .find(|(rect, _, _)| super::contains(*rect, point))
+            .map(|(_, endpoint_id, pane_id)| (endpoint_id.clone(), pane_id.clone()))
+        else {
+            return false;
+        };
+        let Some(snapshot) = self
+            .endpoints
+            .iter()
+            .find(|endpoint| endpoint.endpoint_id == endpoint_id)
+            .and_then(|endpoint| endpoint.snapshot.as_deref())
+        else {
+            return true;
+        };
+        let Some(folder) = super::folder_workspaces::pane_folder_of(snapshot, &fallback_pane_id)
+        else {
+            return true;
+        };
+        let panes = super::folder_workspaces::pane_ids_in(snapshot, &folder);
+        if endpoint_id == self.active_endpoint_id
+            && snapshot
+                .focused_pane_id
+                .as_deref()
+                .is_some_and(|pane_id| panes.iter().any(|candidate| candidate == pane_id))
+        {
+            // The folder is already where the focus lives.
+            return true;
+        }
+        let recent = self.recent_agents.most_recent_in(&endpoint_id, &panes);
+        let first_agent = panes.iter().find(|pane_id| {
+            snapshot
+                .agents
+                .iter()
+                .any(|agent| &agent.pane_id == *pane_id)
+        });
+        let pane_id = recent
+            .or_else(|| first_agent.cloned())
+            .or_else(|| panes.first().cloned())
+            .unwrap_or(fallback_pane_id);
+        self.focus_or_activate(
+            endpoint_id,
+            ClientEndpointFocusTarget::Pane(pane_id),
+            outcome,
+        );
+        true
+    }
+
     pub(super) fn handle_endpoint_agent_click(
         &mut self,
         point: (u16, u16),

@@ -1,7 +1,7 @@
 # herdr — folder sidebar fork
 
 Personal fork of [herdrdev/herdr](https://github.com/herdrdev/herdr), based on the
-`v0.9.5` release. Not affiliated with or endorsed by upstream. Last updated 2026-12-03.
+`v0.9.5` release. Not affiliated with or endorsed by upstream. Last updated 2026-12-08.
 
 The changes are client-side only: the wire protocol is unchanged, so this build talks
 to stock herdr 0.9.5 servers (local or over SSH).
@@ -31,6 +31,21 @@ to stock herdr 0.9.5 servers (local or over SSH).
 - A pane can report its subagents in a `subagents` token (`state:label` entries
   separated by `|`, states `working`/`blocked`/`done`/`idle`); they render indented under
   the agent.
+
+The machines panel above follows the same toggle in folders mode: under each machine it
+lists one row per pane folder (last path component, sorted like the tree below, `~` for
+home and `/` for root) instead of the real workspaces. A row shows the branch of the
+workspace that lives in that folder and the most urgent state among the agents whose pane
+sits there. Clicking a row focuses a pane of the folder: the focused pane wins, then the
+most recently used agent there, then its first agent, then its first pane. The rows follow
+`[ui.sidebar.spaces]` like workspace rows do.
+
+This is a view, not new state: workspaces, tabs and panes are untouched. While the panel
+lists folders, the workspace rows are gone, so the selection cursor of
+`next_workspace`/`previous_workspace`, the workspace context menu and drag-to-reorder
+during that mode have nothing to act on, and the collapsed sidebar and the mobile layout
+keep listing real workspaces. A pane that reports no cwd sits in the folder its workspace
+would use for a new pane.
 
 Browser-style agent switching: `next_recent_agent` (e.g. `ctrl+tab`) jumps to the agent
 used before the current one, across machines; pressing it again within 1.2 s walks

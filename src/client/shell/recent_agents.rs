@@ -55,6 +55,18 @@ impl RecentAgents {
         }
     }
 
+    /// The most recent pane of `panes` on `endpoint_id`, when the client remembers one.
+    pub(super) fn most_recent_in(
+        &self,
+        endpoint_id: &ClientEndpointId,
+        panes: &[String],
+    ) -> Option<String> {
+        self.order
+            .iter()
+            .find(|target| &target.endpoint_id == endpoint_id && panes.contains(&target.pane_id))
+            .map(|target| target.pane_id.clone())
+    }
+
     /// The agent to focus for one press. `live` lists the agents that exist now, in
     /// panel order; agents never focused come after the history, in that order.
     pub(super) fn step(
@@ -166,6 +178,28 @@ mod tests {
 
     fn names(targets: &[&str]) -> Vec<RecentTarget> {
         targets.iter().map(|name| target(name)).collect()
+    }
+
+    #[test]
+    fn most_recent_in_reports_the_first_history_entry_of_that_endpoint() {
+        let start = Instant::now();
+        let mut recent = RecentAgents::default();
+        recent.note_focus(Some(target("a")), start);
+        recent.note_focus(Some(target("b")), start);
+        recent.note_focus(Some(target("c")), start);
+        let panes = ["a".to_string(), "c".to_string()];
+        assert_eq!(
+            recent.most_recent_in(&ClientEndpointId::Local, &panes),
+            Some("c".to_string())
+        );
+        assert_eq!(
+            recent.most_recent_in(&ClientEndpointId::Local, &["b".to_string()]),
+            Some("b".to_string())
+        );
+        assert_eq!(
+            recent.most_recent_in(&ClientEndpointId::Local, &["z".to_string()]),
+            None
+        );
     }
 
     #[test]
