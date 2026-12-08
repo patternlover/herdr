@@ -35,7 +35,9 @@ to stock herdr 0.9.5 servers (local or over SSH).
 The machines panel above follows the same toggle in folders mode: under each machine it
 lists one row per pane folder (last path component, sorted like the tree below, `~` for
 home and `/` for root) instead of the real workspaces. A row shows the branch of the
-workspace that lives in that folder and the most urgent state among the agents whose pane
+workspace that lives in that folder (the server computes it only for a workspace's first
+tab; elsewhere it falls back to a `branch` metadata token reported by an agent pane there)
+and the most urgent state among the agents whose pane
 sits there. Clicking a row focuses a pane of the folder: the focused pane wins, then the
 most recently used agent there, then its first agent, then its first pane. The rows follow
 `[ui.sidebar.spaces]` like workspace rows do.
