@@ -169,6 +169,11 @@ pub(crate) struct ClientConnection {
     pub(crate) host_sgr_pixels_active: Option<bool>,
     /// Last keyboard protocol state sent to a directly attached terminal client.
     pub(crate) host_keyboard_protocol_active: Option<(u16, u8)>,
+    /// Whether this shell opted into optional OSC 12 cursor-color controls.
+    pub(crate) endpoint_cursor_color: bool,
+    /// Last cursor color reported to this shell. `None` means nothing was
+    /// reported yet; `Some(None)` is an explicit reset to the host default.
+    pub(crate) host_cursor_color: Option<Option<crate::ghostty::RgbColor>>,
     /// Presses forwarded by this shell that need release on abrupt teardown.
     shell_held_inputs: HashMap<ClientShellPressId, ClientShellHeldInput>,
     /// Temporary files staged from this client's local clipboard image pastes.
@@ -243,6 +248,8 @@ impl ClientConnection {
             host_mouse_capture_active: None,
             host_sgr_pixels_active: None,
             host_keyboard_protocol_active: None,
+            endpoint_cursor_color: false,
+            host_cursor_color: None,
             shell_held_inputs: HashMap::new(),
             staged_clipboard_files: Vec::new(),
             shell_location: None,

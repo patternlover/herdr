@@ -483,6 +483,11 @@ impl PaneTerminal {
         self.ghostty.cursor_state()
     }
 
+    /// The cursor color the child set with OSC 12, if any.
+    pub fn cursor_color(&self) -> Option<crate::ghostty::RgbColor> {
+        self.ghostty.cursor_color()
+    }
+
     pub fn synchronized_output_active(&self) -> bool {
         self.ghostty.synchronized_output_active()
     }
@@ -2003,6 +2008,19 @@ impl GhosttyPaneTerminal {
         let mut core = self.core.lock().ok()?;
         let current = current_cursor_state(&mut core);
         effective_cursor_state(&mut core, current)
+    }
+
+    /// The explicitly set OSC 12 cursor color, without the foreground fallback
+    /// the OSC 12 query applies. `None` means the child never set one or reset
+    /// it with OSC 112, so the host terminal keeps its own cursor color.
+    pub fn cursor_color(&self) -> Option<crate::ghostty::RgbColor> {
+        self.core
+            .lock()
+            .ok()?
+            .terminal
+            .effective_cursor_color()
+            .ok()
+            .flatten()
     }
 
     pub fn synchronized_output_active(&self) -> bool {
@@ -7330,6 +7348,51 @@ mod tests {
             vec![Bytes::from_static(b"\x1b]12;rgb:1111/2222/3333\x1b\\")]
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn cursor_color_accessor_tracks_osc_12_set_and_reset() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let terminal = crate::ghostty::Terminal::new(20, 5, 0).unwrap();
+        let pane = GhosttyPaneTerminal::new(terminal, tx.clone()).unwrap();
+        let pane_id = PaneId::from_raw(1);
+
+        assert_eq!(pane.cursor_color(), None);
+
+        pane.process_pty_bytes(pane_id, 0, b"\x1b]12;#a798d7\x07", &tx);
+        assert_eq!(
+            pane.cursor_color(),
+            Some(crate::ghostty::RgbColor {
+                r: 0xa7,
+                g: 0x98,
+                b: 0xd7,
+            })
+        );
+
+        pane.process_pty_bytes(pane_id, 0, b"\x1b]112\x07", &tx);
+        assert_eq!(pane.cursor_color(), None);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn cursor_color_accessor_ignores_the_foreground_fallback() {
+        let (tx, _rx) = mpsc::channel(4);
+        let terminal = crate::ghostty::Terminal::new(20, 5, 0).unwrap();
+        let pane = GhosttyPaneTerminal::new(terminal, tx.clone()).unwrap();
+        let pane_id = PaneId::from_raw(1);
+        pane.apply_host_terminal_theme(crate::terminal_theme::TerminalTheme {
+            foreground: Some(crate::terminal_theme::RgbColor {
+                r: 0x65,
+                g: 0x7b,
+                b: 0x83,
+            }),
+            background: None,
+            ..Default::default()
+        });
+
+        pane.process_pty_bytes(pane_id, 0, b"\x1b]10;rgb:11/22/33\x07", &tx);
+
+        assert_eq!(pane.cursor_color(), None);
     }
 
     #[test]

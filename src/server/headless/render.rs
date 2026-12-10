@@ -102,6 +102,75 @@ impl HeadlessServer {
         })
     }
 
+    /// The explicit OSC 12 cursor color of the pane a shell client's frame shows.
+    ///
+    /// Only the focused pane of that client's view is read, and only as one scalar fact:
+    /// this is per client per render pass, never per pane or per cell.
+    fn shell_cursor_color(&self, client_id: u64) -> Option<crate::ghostty::RgbColor> {
+        self.shell_focused_runtime(client_id)
+            .and_then(|(runtime, _)| runtime.cursor_color())
+    }
+
+    /// Sends a shell the cursor color of its focused pane when it changed since the last report.
+    ///
+    /// `None` is the host terminal's own cursor color. A connection reports once even when the
+    /// pane has no color, so a client that switched machines never keeps the previous color.
+    fn stream_endpoint_cursor_color(&mut self, client_id: u64, broken_clients: &mut Vec<u64>) {
+        let Some(client) = self.clients.get(&client_id) else {
+            return;
+        };
+        if !client.endpoint_cursor_color || !client.is_active_shell_client() {
+            return;
+        }
+        let color = self.shell_cursor_color(client_id);
+        let Some(client) = self.clients.get_mut(&client_id) else {
+            return;
+        };
+        if client.host_cursor_color == Some(color) {
+            return;
+        }
+        let color_hex =
+            color.map(|color| format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b));
+        let message = match crate::protocol::endpoint::cursor_color_message(
+            &crate::protocol::endpoint::EndpointCursorColor { color: color_hex },
+        ) {
+            Ok(message) => message,
+            Err(err) => {
+                warn!(client_id, err = %err, "failed to encode endpoint cursor color");
+                return;
+            }
+        };
+        let serialized = match Self::frame_server_message(&message) {
+            Ok(serialized) => serialized,
+            Err(err) => {
+                warn!(client_id, err = %err, "failed to frame endpoint cursor color");
+                broken_clients.push(client_id);
+                return;
+            }
+        };
+        let Some(writer) = client.writer.as_ref() else {
+            return;
+        };
+        if writer.control.send(serialized).is_err() {
+            broken_clients.push(client_id);
+            return;
+        }
+        client.host_cursor_color = Some(color);
+    }
+
+    /// Whether a cursor-color change is waiting for the full render path.
+    ///
+    /// The retained pane-surface fast path carries cells, never cursor color, so a pending change
+    /// makes it defer to the full renderer once instead of dropping the color until the next
+    /// unrelated repaint.
+    pub(super) fn has_pending_endpoint_cursor_color(&self) -> bool {
+        self.clients.iter().any(|(&client_id, client)| {
+            client.endpoint_cursor_color
+                && client.is_active_shell_client()
+                && client.host_cursor_color != Some(self.shell_cursor_color(client_id))
+        })
+    }
+
     pub(super) fn stream_host_mouse_capture_mode(&mut self) {
         let requested = self
             .clients
@@ -578,6 +647,10 @@ impl HeadlessServer {
                 .get(&client_id)
                 .map(|client| client.shell_graphics_delivery.clone())
                 .unwrap_or_default();
+            // One scalar fact per client per render pass: the focused pane's explicit cursor
+            // color. It rides the control lane, which the writer drains before renders, so the
+            // host cursor matches the frame that follows it.
+            self.stream_endpoint_cursor_color(client_id, &mut broken_clients);
             let shell_render = if matches!(mode, ClientConnectionMode::ClientShell)
                 && self
                     .clients

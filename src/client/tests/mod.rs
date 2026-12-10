@@ -490,8 +490,43 @@ fn color_scheme_reports_are_enabled_only_for_full_clients() {
 #[test]
 fn terminal_restore_postlude_restores_visible_default_cursor() {
     let mut output = Vec::new();
-    write_terminal_restore_postlude(&mut output, false).unwrap();
+    write_terminal_restore_postlude(&mut output, false, false).unwrap();
     assert_eq!(output, b"\x1b[?25h\x1b[0 q");
+}
+
+#[test]
+fn terminal_restore_postlude_resets_an_applied_cursor_color() {
+    let mut output = Vec::new();
+    write_terminal_restore_postlude(&mut output, false, true).unwrap();
+    assert_eq!(output, b"\x1b]112\x07\x1b[?25h\x1b[0 q");
+}
+
+#[test]
+fn cursor_color_sequences_accept_only_a_full_hex_triplet() {
+    assert_eq!(
+        super::terminal_setup::host_cursor_color_sequence(Some("#a798d7")).unwrap(),
+        b"\x1b]12;#a798d7\x07".to_vec()
+    );
+    assert_eq!(
+        super::terminal_setup::host_cursor_color_sequence(None).unwrap(),
+        b"\x1b]112\x07".to_vec()
+    );
+    for invalid in [
+        "a798d7",
+        "#a798d",
+        "#a798d70",
+        "#a798g7",
+        "#",
+        "",
+        "#a798d7\x07",
+        "#a798d7\x1b]12;#000000",
+    ] {
+        assert_eq!(
+            super::terminal_setup::host_cursor_color_sequence(Some(invalid)),
+            None,
+            "{invalid:?} must not reach the host terminal"
+        );
+    }
 }
 
 #[test]
@@ -506,7 +541,7 @@ fn direct_attach_mouse_capture_combines_local_preference_with_child_demand() {
 #[test]
 fn terminal_restore_postlude_disables_color_scheme_reports_when_enabled() {
     let mut output = Vec::new();
-    write_terminal_restore_postlude(&mut output, true).unwrap();
+    write_terminal_restore_postlude(&mut output, true, false).unwrap();
 
     let mut expected = Vec::new();
     expected.extend_from_slice(

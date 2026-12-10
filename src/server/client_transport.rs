@@ -419,6 +419,8 @@ pub(crate) enum ServerEvent {
         surface_reuse: bool,
         surface_delta: bool,
         surface_scroll: bool,
+        /// The client accepts optional OSC 12 cursor-color controls.
+        cursor_color: bool,
         writer: ClientWriter,
     },
     /// A client sent an input message.
@@ -787,6 +789,7 @@ pub(crate) fn handle_client_handshake(
                     hello.surface_reuse,
                     hello.surface_delta,
                     hello.surface_scroll,
+                    hello.cursor_color,
                 )),
             )
         }
@@ -884,6 +887,7 @@ pub(crate) fn handle_client_handshake(
         surface_reuse,
         surface_delta,
         surface_scroll,
+        cursor_color,
     )) = shell_options
     {
         ServerEvent::ClientShellConnected {
@@ -900,6 +904,7 @@ pub(crate) fn handle_client_handshake(
             surface_reuse,
             surface_delta,
             surface_scroll,
+            cursor_color,
             writer,
         }
     } else {
@@ -1477,6 +1482,7 @@ mod tests {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             snapshot_codecs: vec![crate::protocol::endpoint::SNAPSHOT_CODEC_V1.into()],
             surface_codecs: vec![crate::protocol::endpoint::SURFACE_CODEC_V1.into()],
             input_codecs: vec![crate::protocol::endpoint::INPUT_CODEC_V1.into()],
@@ -1995,11 +2001,13 @@ mod tests {
                 surface_reuse,
                 surface_delta,
                 surface_scroll,
+                cursor_color,
                 writer,
             } => {
                 assert!(!surface_reuse);
                 assert!(!surface_delta);
                 assert!(!surface_scroll);
+                assert!(!cursor_color);
                 assert_eq!(client_id, 43);
                 assert_eq!((surface_cols, surface_rows), (80, 29));
                 assert_eq!((cell_width_px, cell_height_px), (8, 16));

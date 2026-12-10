@@ -10,6 +10,8 @@ pub(crate) enum EndpointControlMessage {
     HealthPong,
     AgentViewProjection(DecodedAgentViewProjection),
     AgentCompletions(crate::protocol::endpoint::EndpointAgentCompletions),
+    /// `None` resets the host terminal to its own cursor color.
+    CursorColor(Option<String>),
     Snapshot(Box<crate::protocol::ClientShellSnapshot>),
     Ignored,
 }
@@ -53,6 +55,13 @@ pub(crate) fn decode_endpoint_control(
             },
         ));
     }
+    if kind == crate::protocol::endpoint::CURSOR_COLOR_KIND {
+        return Ok(
+            serde_json::from_str::<crate::protocol::endpoint::EndpointCursorColor>(data)
+                .map(|cursor_color| EndpointControlMessage::CursorColor(cursor_color.color))
+                .unwrap_or(EndpointControlMessage::Ignored),
+        );
+    }
     if kind == crate::protocol::endpoint::ENDPOINT_SNAPSHOT_KIND {
         let snapshot = serde_json::from_str(data)
             .map_err(|error| format!("invalid endpoint snapshot: {error}"))?;
@@ -74,6 +83,37 @@ pub(crate) fn protocol_failure_is_fatal(endpoint_id: &ClientEndpointId) -> bool 
 mod tests {
     use super::*;
     use crate::client::endpoint::ProfileId;
+
+    #[test]
+    fn cursor_color_control_round_trips_and_ignores_malformed_payloads() {
+        for color in [Some("#a798d7".to_string()), None] {
+            let crate::protocol::ServerMessage::EndpointControl { kind, data } =
+                crate::protocol::endpoint::cursor_color_message(
+                    &crate::protocol::endpoint::EndpointCursorColor {
+                        color: color.clone(),
+                    },
+                )
+                .unwrap()
+            else {
+                panic!("expected optional control");
+            };
+            let EndpointControlMessage::CursorColor(decoded) =
+                decode_endpoint_control(&kind, &data).unwrap()
+            else {
+                panic!("expected cursor color");
+            };
+            assert_eq!(decoded, color);
+        }
+        assert!(matches!(
+            decode_endpoint_control(crate::protocol::endpoint::CURSOR_COLOR_KIND, "{}").unwrap(),
+            EndpointControlMessage::CursorColor(None)
+        ));
+        assert!(matches!(
+            decode_endpoint_control(crate::protocol::endpoint::CURSOR_COLOR_KIND, "invalid")
+                .unwrap(),
+            EndpointControlMessage::Ignored
+        ));
+    }
 
     #[test]
     fn unknown_optional_controls_are_ignored() {
