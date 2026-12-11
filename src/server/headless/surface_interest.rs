@@ -39,6 +39,10 @@ impl HeadlessServer {
                 client.host_mouse_capture_active = None;
                 client.host_sgr_pixels_active = None;
                 client.host_keyboard_report_all_active = None;
+                // Target effects are dropped until the coherent commit, so report the cursor
+                // color again after every activation; a switch between machines can then never
+                // leave the previous machine's color applied to the host cursor.
+                client.host_cursor_color = None;
             }
             client.clear_deferred_render();
             if !active {

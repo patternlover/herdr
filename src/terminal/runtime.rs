@@ -352,6 +352,11 @@ impl TerminalRuntime {
         self.0.cursor_state(area, show_cursor)
     }
 
+    /// Narrow read of the focused pane's explicit OSC 12 cursor color.
+    pub fn cursor_color(&self) -> Option<crate::ghostty::RgbColor> {
+        self.0.cursor_color()
+    }
+
     pub fn synchronized_output_active(&self) -> bool {
         self.0.synchronized_output_active()
     }

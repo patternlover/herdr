@@ -523,6 +523,9 @@ async fn run_client_loop(
         }
     }
     let host_mouse_capture_active = Arc::new(AtomicBool::new(state.mouse_capture_active));
+    // Whether a pane's OSC 12 cursor color is currently applied to the host terminal. The
+    // terminal guard resets it on exit, detach, and panic.
+    let host_cursor_color_active = _terminal_guard.host_cursor_color_active();
     // Cell size reported by the host terminal, packed as width<<32 | height.
     // Zero means the host has not reported one.
     let reported_cell_size = Arc::new(AtomicU64::new(0));
@@ -719,6 +722,7 @@ async fn run_client_loop(
                                 &mut state,
                                 &host_mouse_capture_active,
                                 &host_sgr_pixels_active,
+                                &host_cursor_color_active,
                             );
                             scheduled_activation = None;
                             if state.shell.as_ref().is_some_and(|shell| {
@@ -1513,6 +1517,7 @@ async fn run_client_loop(
                                     &mut state,
                                     &host_mouse_capture_active,
                                     &host_sgr_pixels_active,
+                                    &host_cursor_color_active,
                                 );
                             }
                             continue;
@@ -2113,6 +2118,18 @@ async fn run_client_loop(
                                 }
                                 continue;
                             }
+                            Ok(endpoint::EndpointControlMessage::CursorColor(color)) => {
+                                // The cursor color follows the pane whose cursor the client draws.
+                                // A target sends it during its activation pass, before the active
+                                // endpoint switches, so it is applied without an active check; the
+                                // next activation reports again.
+                                apply_endpoint_cursor_color(
+                                    &host_cursor_color_active,
+                                    color.as_deref(),
+                                )
+                                .map_err(ClientError::ConnectionFailed)?;
+                                continue;
+                            }
                             Ok(endpoint::EndpointControlMessage::Ignored) => {
                                 debug!(%kind, "ignoring unknown endpoint control message");
                                 continue;
@@ -2137,6 +2154,7 @@ async fn run_client_loop(
                                         &mut state,
                                         &host_mouse_capture_active,
                                         &host_sgr_pixels_active,
+                                        &host_cursor_color_active,
                                     );
                                 }
                                 continue;
@@ -2272,6 +2290,7 @@ async fn run_client_loop(
                             &mut state,
                             &host_mouse_capture_active,
                             &host_sgr_pixels_active,
+                            &host_cursor_color_active,
                         );
                     }
                 }

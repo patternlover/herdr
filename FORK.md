@@ -1,7 +1,7 @@
 # herdr — folder sidebar fork
 
 Personal fork of [herdrdev/herdr](https://github.com/herdrdev/herdr), based on the
-`v0.9.5` release. Not affiliated with or endorsed by upstream. Last updated 2026-12-08.
+`v0.9.5` release. Not affiliated with or endorsed by upstream. Last updated 2026-12-10.
 
 The changes are client-side only: the wire protocol is unchanged, so this build talks
 to stock herdr 0.9.5 servers (local or over SSH).
@@ -71,6 +71,31 @@ keybind = ctrl+shift+tab=text:\x1b[9;6u
 Every other mode renders exactly like upstream. The header toggle only cycles through
 `folders` when the config sets it; otherwise it keeps the stock `grouped`/`priority`
 toggle.
+
+## Cursor color
+
+Verified 2026-12-10.
+
+A program inside a pane can set its cursor color with OSC 12 (`ESC ] 12 ; #rrggbb BEL`)
+and reset it with OSC 112. This build forwards that color to the outer terminal, so
+`pi`, `vim` and anything else that tints its cursor looks the same inside herdr; the
+outer terminal gets its own cursor color back on OSC 112, when focus moves to a pane
+without one, when the client exits or detaches, and when an endpoint fails.
+
+It is wire-compatible with stock herdr 0.9.5, local or over SSH:
+
+- the client asks for it with an optional `cursor_color: true` field in the endpoint
+  hello; an older server ignores the unknown field and simply never sends one,
+- the server advertises a `cursor_color` capability and sends an
+  `endpoint.cursor-color.v1` `EndpointControl` (`{"color":"#rrggbb"}` or
+  `{"color":null}`) to opted-in shells only, when the focused pane's color changes,
+- a client that never opted in, or a stock client, ignores the control kind.
+
+No positional wire structure, protocol version or command changed. The color is one
+scalar fact per client per render pass (the focused pane of that client's view), and a
+pending change makes the retained pane-surface fast path defer once to the full
+renderer so it cannot be lost between unrelated repaints. Payloads that are not `#`
+plus six hex digits are dropped before reaching the host terminal.
 
 ## Build and install
 

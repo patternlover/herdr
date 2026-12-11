@@ -114,11 +114,39 @@ pub(super) fn sync_client_shell_keyboard_report_all(
     Ok(())
 }
 
+/// Applies the cursor color a pane set with OSC 12, or resets the host terminal to its own
+/// cursor color when `color` is `None`.
+///
+/// The color is validated before any byte reaches the host terminal, and a reset is skipped
+/// when no color is applied, so an unchanged sequence costs nothing. The flag records whether
+/// the host is still showing a pane color for terminal restore and endpoint failure paths.
+pub(super) fn apply_endpoint_cursor_color(
+    host_cursor_color_active: &std::sync::atomic::AtomicBool,
+    color: Option<&str>,
+) -> io::Result<()> {
+    let Some(sequence) = super::terminal_setup::host_cursor_color_sequence(color) else {
+        debug!(?color, "ignoring endpoint cursor color that is not #rrggbb");
+        return Ok(());
+    };
+    if color.is_none() && !host_cursor_color_active.swap(false, std::sync::atomic::Ordering::AcqRel)
+    {
+        // Nothing is applied, so the host terminal already shows its own cursor color.
+        return Ok(());
+    }
+    let mut stdout = io::stdout();
+    stdout.write_all(&sequence)?;
+    stdout.flush()?;
+    host_cursor_color_active.store(color.is_some(), std::sync::atomic::Ordering::Release);
+    Ok(())
+}
+
 pub(super) fn clear_endpoint_host_effects(
     state: &mut ClientState,
     host_mouse_capture_active: &std::sync::atomic::AtomicBool,
     host_sgr_pixels_active: &std::sync::atomic::AtomicBool,
+    host_cursor_color_active: &std::sync::atomic::AtomicBool,
 ) {
+    let _ = apply_endpoint_cursor_color(host_cursor_color_active, None);
     state.endpoint_mouse_capture_requested = false;
     state.endpoint_sgr_pixels_requested = false;
     let enabled = if state.shell.is_some() {

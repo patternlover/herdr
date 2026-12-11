@@ -589,6 +589,7 @@ impl HeadlessServer {
                     crate::render_prof::event("render.skipped.hidden_sources");
                 } else if !needs_full_render
                     && !needs_graphics_render
+                    && !self.has_pending_endpoint_cursor_color()
                     && self.render_retained_pane_surface_and_stream(&render_request.pty_sources)
                 {
                     crate::render_prof::event("retained_surface.invoke");
@@ -1910,6 +1911,7 @@ impl HeadlessServer {
                 surface_reuse,
                 surface_delta,
                 surface_scroll,
+                cursor_color,
                 writer,
             } => {
                 if self.handoff_in_progress {
@@ -1955,6 +1957,7 @@ impl HeadlessServer {
                 connection.shell_uses_endpoint_keybindings = endpoint_keybindings;
                 connection.shell_mouse_capture = mouse_capture;
                 connection.shell_surface_active = surface_active;
+                connection.endpoint_cursor_color = cursor_color;
                 connection.render_state.enable_surface_reuse(surface_reuse);
                 connection.render_state.enable_surface_delta(surface_delta);
                 connection

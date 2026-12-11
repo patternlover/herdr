@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "cursor_color.rs"]
+mod cursor_color_tests;
 mod event_fairness;
 mod native_graphics;
 #[path = "pane_move.rs"]
@@ -71,13 +73,17 @@ fn test_headless_server_with_event_hub(event_hub: api::EventHub) -> HeadlessServ
     );
 
     app.state.default_shell = crate::app::exiting_test_command().into();
+    // The host clock can resolve no finer than a microsecond, so two servers created at the
+    // same instant on parallel test threads would otherwise share a socket directory.
+    static NEXT_TEST_SOCKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "hh-{}-{}",
+        "hh-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
-            .unwrap_or(0)
+            .unwrap_or(0),
+        NEXT_TEST_SOCKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = fs::create_dir_all(&dir);
     let socket_path = dir.join("client.sock");
@@ -729,6 +735,7 @@ async fn client_shell_attach_seeds_workspace() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id: 6,
             surface_cols: 80,
             surface_rows: 23,
@@ -772,6 +779,7 @@ async fn completion_guard_endpoint_pairs_runtime_completions_with_snapshots() {
         surface_reuse: false,
         surface_delta: false,
         surface_scroll: false,
+        cursor_color: false,
         writer,
     });
     let (_, initial) = client_shell_projection(&control_rx);
@@ -821,6 +829,7 @@ async fn client_shell_endpoint_request_uses_the_selected_connection() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id,
             surface_cols: 80,
             surface_rows: 23,
@@ -940,6 +949,7 @@ async fn client_shell_pairs_agent_view_set_replacement_and_clear_with_snapshots(
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id: 77,
             surface_cols: 80,
             surface_rows: 23,
@@ -1043,6 +1053,7 @@ async fn client_shell_receives_metadata_then_shell_free_pane_surface() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id: 7,
             surface_cols: 80,
             surface_rows: 23,
@@ -1211,6 +1222,7 @@ fn connect_test_shell(
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id,
             surface_cols,
             surface_rows,
@@ -1816,6 +1828,7 @@ async fn client_shell_config_diagnostics_follow_keybinding_ownership() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id: 13,
             surface_cols: 80,
             surface_rows: 23,
@@ -1841,6 +1854,7 @@ async fn client_shell_config_diagnostics_follow_keybinding_ownership() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id: 14,
             surface_cols: 80,
             surface_rows: 23,
@@ -2761,6 +2775,7 @@ async fn public_api_focus_replaces_every_client_shell_projection() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id: 9,
             surface_cols: 80,
             surface_rows: 23,
@@ -3008,6 +3023,7 @@ async fn client_shell_streams_and_targets_popup_terminal_content() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id: 12,
             surface_cols: 80,
             surface_rows: 23,
@@ -6460,6 +6476,7 @@ async fn client_shell_requests_host_pixels_for_an_unfocused_pixel_pane() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             client_id: 7,
             surface_cols: 80,
             surface_rows: 23,

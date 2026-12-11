@@ -31,6 +31,8 @@ pub const AGENT_VIEW_PROJECTION_CAPABILITY: &str = "agent_view_projection";
 pub const AGENT_VIEW_PROJECTION_KIND: &str = "endpoint.agent-view.v1";
 pub const AGENT_COMPLETIONS_CAPABILITY: &str = "agent_completions";
 pub const AGENT_COMPLETIONS_KIND: &str = "endpoint.agent-completions.v1";
+pub const CURSOR_COLOR_CAPABILITY: &str = "cursor_color";
+pub const CURSOR_COLOR_KIND: &str = "endpoint.cursor-color.v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndpointAgentCompletions {
@@ -64,6 +66,9 @@ pub struct EndpointClientHello {
     /// Accept the optional scroll-aware patch encoding on this connection.
     #[serde(default)]
     pub surface_scroll: bool,
+    /// Receive the focused pane's explicit OSC 12 cursor color as an optional control.
+    #[serde(default)]
+    pub cursor_color: bool,
     #[serde(default)]
     pub snapshot_codecs: Vec<String>,
     #[serde(default)]
@@ -72,6 +77,15 @@ pub struct EndpointClientHello {
     pub input_codecs: Vec<String>,
     #[serde(default)]
     pub blob_codecs: Vec<String>,
+}
+
+/// Optional control carrying the cursor color the focused pane set with OSC 12.
+///
+/// `color` is `#rrggbb`, or `null` when the pane has no explicit color and the
+/// host terminal must fall back to its own cursor color.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndpointCursorColor {
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +133,15 @@ pub fn agent_completions_message(
     Ok(ServerMessage::EndpointControl {
         kind: AGENT_COMPLETIONS_KIND.into(),
         data: serde_json::to_string(projection)?,
+    })
+}
+
+pub fn cursor_color_message(
+    cursor_color: &EndpointCursorColor,
+) -> serde_json::Result<ServerMessage> {
+    Ok(ServerMessage::EndpointControl {
+        kind: CURSOR_COLOR_KIND.into(),
+        data: serde_json::to_string(cursor_color)?,
     })
 }
 
@@ -174,6 +197,7 @@ impl EndpointServerWelcome {
                 HEALTH_CHECK_CAPABILITY.into(),
                 AGENT_VIEW_PROJECTION_CAPABILITY.into(),
                 AGENT_COMPLETIONS_CAPABILITY.into(),
+                CURSOR_COLOR_CAPABILITY.into(),
             ],
             error: None,
         }
@@ -215,6 +239,7 @@ mod tests {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            cursor_color: false,
             snapshot_codecs: vec![SNAPSHOT_CODEC_V1.into()],
             surface_codecs: vec![SURFACE_CODEC_V1.into()],
             input_codecs: vec![INPUT_CODEC_V1.into()],
@@ -358,17 +383,44 @@ mod tests {
     }
 
     #[test]
+    fn stock_endpoint_hello_decodes_without_cursor_color() {
+        let mut value = serde_json::to_value(hello()).unwrap();
+        value.as_object_mut().unwrap().remove("cursor_color");
+        let decoded: EndpointClientHello = serde_json::from_value(value).unwrap();
+        assert!(!decoded.cursor_color);
+    }
+
+    #[test]
+    fn cursor_color_control_round_trips_explicit_and_reset() {
+        for color in [Some("#a798d7".to_string()), None] {
+            let ServerMessage::EndpointControl { kind, data } =
+                cursor_color_message(&EndpointCursorColor {
+                    color: color.clone(),
+                })
+                .unwrap()
+            else {
+                panic!("cursor color should use endpoint control");
+            };
+            assert_eq!(kind, CURSOR_COLOR_KIND);
+            let decoded: EndpointCursorColor = serde_json::from_str(&data).unwrap();
+            assert_eq!(decoded, EndpointCursorColor { color });
+        }
+    }
+
+    #[test]
     fn legacy_hello_defaults_to_an_active_surface() {
         let mut value = serde_json::to_value(hello()).unwrap();
         value.as_object_mut().unwrap().remove("surface_active");
         value.as_object_mut().unwrap().remove("surface_reuse");
         value.as_object_mut().unwrap().remove("surface_delta");
         value.as_object_mut().unwrap().remove("surface_scroll");
+        value.as_object_mut().unwrap().remove("cursor_color");
         let decoded: EndpointClientHello = serde_json::from_value(value).unwrap();
         assert!(decoded.surface_active);
         assert!(!decoded.surface_reuse);
         assert!(!decoded.surface_delta);
         assert!(!decoded.surface_scroll);
+        assert!(!decoded.cursor_color);
     }
 
     #[test]
@@ -385,6 +437,7 @@ mod tests {
                 HEALTH_CHECK_CAPABILITY.to_string(),
                 AGENT_VIEW_PROJECTION_CAPABILITY.to_string(),
                 AGENT_COMPLETIONS_CAPABILITY.to_string(),
+                CURSOR_COLOR_CAPABILITY.to_string(),
             ]
         );
     }

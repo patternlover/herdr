@@ -54,6 +54,7 @@ pub(super) fn setup_terminal_with_capabilities(
         reset_modify_other_keys: false,
         modify_other_keys_sequence: None,
         reset_host_color_scheme_reports: false,
+        host_cursor_color_active: Arc::new(AtomicBool::new(false)),
         restore_claimed: Arc::new(AtomicBool::new(false)),
         restored: false,
         #[cfg(windows)]
@@ -143,6 +144,8 @@ pub(super) struct TerminalGuard {
     /// The modifyOtherKeys sequence written at setup, re-sent on refresh.
     modify_other_keys_sequence: Option<&'static [u8]>,
     reset_host_color_scheme_reports: bool,
+    /// Whether a pane's OSC 12 cursor color is currently applied to the host.
+    host_cursor_color_active: Arc<AtomicBool>,
     restore_claimed: Arc<AtomicBool>,
     restored: bool,
     #[cfg(windows)]
@@ -403,15 +406,39 @@ pub(super) fn write_host_color_scheme_report_mode(
 pub(super) fn write_terminal_restore_postlude(
     writer: &mut impl io::Write,
     reset_host_color_scheme_reports: bool,
+    reset_host_cursor_color: bool,
 ) -> io::Result<()> {
     if reset_host_color_scheme_reports {
         writer.write_all(
             crate::terminal_theme::HOST_COLOR_SCHEME_REPORT_DISABLE_SEQUENCE.as_bytes(),
         )?;
     }
+    // Give the host terminal its own cursor color back before the visible cursor returns.
+    if reset_host_cursor_color {
+        writer.write_all(HOST_CURSOR_COLOR_RESET_SEQUENCE)?;
+    }
     // Restore a visible cursor and reset DECSCUSR back to the terminal default.
     writer.write_all(b"\x1b[?25h\x1b[0 q")?;
     writer.flush()
+}
+
+/// OSC 112: reset the cursor color to the host terminal's own color.
+pub(super) const HOST_CURSOR_COLOR_RESET_SEQUENCE: &[u8] = b"\x1b]112\x07";
+
+/// OSC 12 sequence that applies a pane's cursor color to the host terminal.
+///
+/// Returns `None` for anything that is not `#` plus six hex digits, so a
+/// malformed server payload never turns into arbitrary bytes on the host
+/// terminal. `None` as the color itself means "reset to the host default".
+pub(super) fn host_cursor_color_sequence(color: Option<&str>) -> Option<Vec<u8>> {
+    let Some(color) = color else {
+        return Some(HOST_CURSOR_COLOR_RESET_SEQUENCE.to_vec());
+    };
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("\x1b]12;{color}\x07").into_bytes())
 }
 
 pub(super) fn should_draw_host_cursor(mode: crate::config::HostCursorModeConfig) -> bool {
@@ -664,6 +691,7 @@ fn restore_terminal_state_once(
     reset_keyboard_enhancements: bool,
     reset_modify_other_keys: bool,
     reset_host_color_scheme_reports: bool,
+    host_cursor_color_active: &AtomicBool,
     #[cfg(windows)] restore_windows_input_mode: &WindowsInputModeRestore,
 ) -> io::Result<()> {
     if restore_claimed.swap(true, Ordering::AcqRel) {
@@ -675,6 +703,7 @@ fn restore_terminal_state_once(
         reset_keyboard_enhancements,
         reset_modify_other_keys,
         reset_host_color_scheme_reports,
+        host_cursor_color_active.swap(false, Ordering::AcqRel),
         #[cfg(windows)]
         restore_windows_input_mode,
     )
@@ -684,6 +713,7 @@ fn restore_terminal_state(
     reset_keyboard_enhancements: bool,
     reset_modify_other_keys: bool,
     reset_host_color_scheme_reports: bool,
+    reset_host_cursor_color: bool,
     #[cfg(windows)] restore_windows_input_mode: Option<u32>,
 ) -> io::Result<()> {
     let _ = clear_received_kitty_graphics(&mut io::stdout());
@@ -715,8 +745,11 @@ fn restore_terminal_state(
     }
 
     let restore_result = ratatui::try_restore();
-    let postlude_result =
-        write_terminal_restore_postlude(&mut io::stdout(), reset_host_color_scheme_reports);
+    let postlude_result = write_terminal_restore_postlude(
+        &mut io::stdout(),
+        reset_host_color_scheme_reports,
+        reset_host_cursor_color,
+    );
 
     #[cfg(windows)]
     if windows_win32_input_mode_enabled() {
@@ -853,12 +886,18 @@ impl TerminalGuard {
         Ok(())
     }
 
+    /// Whether a pane's OSC 12 cursor color is currently applied to the host terminal.
+    pub(super) fn host_cursor_color_active(&self) -> Arc<AtomicBool> {
+        self.host_cursor_color_active.clone()
+    }
+
     /// Captures the restoration state for use by the process panic hook.
     pub(super) fn panic_restore(&self) -> impl Fn() + Send + Sync + 'static {
         let restore_claimed = self.restore_claimed.clone();
         let reset_keyboard_enhancements = self.reset_keyboard_enhancements;
         let reset_modify_other_keys = self.reset_modify_other_keys;
         let reset_host_color_scheme_reports = self.reset_host_color_scheme_reports;
+        let host_cursor_color_active = self.host_cursor_color_active.clone();
         #[cfg(windows)]
         let restore_windows_input_mode = self.restore_windows_input_mode.clone();
         move || {
@@ -867,6 +906,7 @@ impl TerminalGuard {
                 reset_keyboard_enhancements,
                 reset_modify_other_keys,
                 reset_host_color_scheme_reports,
+                &host_cursor_color_active,
                 #[cfg(windows)]
                 &restore_windows_input_mode,
             );
@@ -880,6 +920,7 @@ impl TerminalGuard {
             self.reset_keyboard_enhancements,
             self.reset_modify_other_keys,
             self.reset_host_color_scheme_reports,
+            &self.host_cursor_color_active,
             #[cfg(windows)]
             &self.restore_windows_input_mode,
         )
@@ -894,6 +935,7 @@ impl Drop for TerminalGuard {
                 self.reset_keyboard_enhancements,
                 self.reset_modify_other_keys,
                 self.reset_host_color_scheme_reports,
+                &self.host_cursor_color_active,
                 #[cfg(windows)]
                 &self.restore_windows_input_mode,
             );
@@ -978,6 +1020,7 @@ mod tests {
             reset_modify_other_keys: modify_other_keys_sequence.is_some(),
             modify_other_keys_sequence,
             reset_host_color_scheme_reports: false,
+            host_cursor_color_active: Arc::new(AtomicBool::new(false)),
             restore_claimed: Arc::new(AtomicBool::new(false)),
             // Keep Drop from writing restore sequences to the test's stdout.
             restored: true,
