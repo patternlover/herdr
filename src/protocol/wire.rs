@@ -9,8 +9,10 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
+use std::num::NonZeroU16;
 
 use serde::{Deserialize, Serialize};
+use unicode_width::UnicodeWidthStr;
 
 // ---------------------------------------------------------------------------
 // Protocol constants
@@ -731,9 +733,25 @@ impl CellData {
             fg: color_to_u32(cell.fg),
             bg: color_to_u32(cell.bg),
             modifier: modifier_to_u16(cell.modifier),
-            skip: cell.skip,
+            skip: cell.diff_option == ratatui::buffer::CellDiffOption::Skip,
             hyperlink: None,
         }
+    }
+}
+
+/// Writes a symbol that occupies a cell of a terminal grid.
+///
+/// The grid holds its own spacer cell after a wide grapheme. Ratatui counts
+/// halfwidth sound marks as an extra column and would leave that spacer out of a
+/// buffer diff, so these cells are sized without the adjustment.
+pub(crate) fn set_grid_symbol(cell: &mut ratatui::buffer::Cell, symbol: &str) {
+    cell.set_symbol(symbol);
+    if symbol.contains(['\u{ff9e}', '\u{ff9f}']) {
+        let width = u16::try_from(symbol.width())
+            .ok()
+            .and_then(NonZeroU16::new)
+            .unwrap_or(NonZeroU16::MIN);
+        cell.set_diff_option(ratatui::buffer::CellDiffOption::ForcedWidth(width));
     }
 }
 
@@ -880,11 +898,13 @@ impl FrameData {
                 let idx = (row as usize) * (self.width as usize) + (col as usize);
                 let cell_data = &self.cells[idx];
                 let cell = buffer.cell_mut((col, row)).expect("cell within bounds");
-                cell.set_symbol(&cell_data.symbol);
+                set_grid_symbol(cell, &cell_data.symbol);
                 cell.fg = u32_to_color(cell_data.fg);
                 cell.bg = u32_to_color(cell_data.bg);
                 cell.modifier = u16_to_modifier(cell_data.modifier);
-                cell.skip = cell_data.skip;
+                if cell_data.skip {
+                    cell.set_diff_option(ratatui::buffer::CellDiffOption::Skip);
+                }
             }
         }
 
