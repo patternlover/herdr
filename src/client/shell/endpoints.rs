@@ -502,13 +502,7 @@ impl ClientShellState {
         let Some(snapshot) = self.snapshot.as_deref() else {
             return 0;
         };
-        snapshot
-            .tabs
-            .iter()
-            .filter(|tab| {
-                Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref()
-            })
-            .count()
+        super::tab_strip::strip_tabs(snapshot, &self.config).len()
     }
 
     #[cfg(test)]

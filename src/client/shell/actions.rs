@@ -975,21 +975,13 @@ impl ClientShellState {
                 Some(Method::WorkspaceFocus(WorkspaceTarget { workspace_id }))
             }
             KeybindAction::SwitchTab(index) => {
-                let tabs = snapshot
-                    .tabs
-                    .iter()
-                    .filter(|tab| tab.workspace_id == focused_workspace)
-                    .collect::<Vec<_>>();
+                let tabs = super::tab_strip::strip_tabs(snapshot, &self.config);
                 Some(Method::TabFocus(TabTarget {
                     tab_id: tabs.get(index)?.tab_id.clone(),
                 }))
             }
             KeybindAction::PreviousTab | KeybindAction::NextTab => {
-                let tabs = snapshot
-                    .tabs
-                    .iter()
-                    .filter(|tab| tab.workspace_id == focused_workspace)
-                    .collect::<Vec<_>>();
+                let tabs = super::tab_strip::strip_tabs(snapshot, &self.config);
                 let focused_tab = focused_tab?;
                 let current = tabs.iter().position(|tab| tab.tab_id == focused_tab)?;
                 let delta = if action == KeybindAction::PreviousTab {
@@ -1003,11 +995,8 @@ impl ClientShellState {
                 }))
             }
             KeybindAction::MoveTabPrevious | KeybindAction::MoveTabNext => {
-                let tabs = snapshot
-                    .tabs
-                    .iter()
-                    .filter(|tab| tab.workspace_id == focused_workspace)
-                    .collect::<Vec<_>>();
+                let mut tabs = super::tab_strip::strip_tabs(snapshot, &self.config);
+                tabs.retain(|tab| tab.workspace_id == focused_workspace);
                 if tabs.len() <= 1 {
                     return None;
                 }
@@ -1024,6 +1013,12 @@ impl ClientShellState {
                 } else {
                     source - 1
                 };
+                let insert_index = super::tab_strip::workspace_insert_index(
+                    snapshot,
+                    &tabs,
+                    &focused_workspace,
+                    insert_index,
+                )?;
                 Some(Method::TabMove(TabMoveParams {
                     tab_id: focused_tab,
                     insert_index,
