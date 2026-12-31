@@ -16,11 +16,7 @@ pub(crate) fn render_tab_bar(
 ) {
     let palette = &config.palette;
     buffer.set_style(area, Style::default().bg(palette.panel_bg));
-    let tabs = snapshot
-        .tabs
-        .iter()
-        .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
-        .collect::<Vec<_>>();
+    let tabs = crate::client::shell::tab_strip::strip_tabs(snapshot, config);
     let desired_widths = tabs
         .iter()
         .map(|tab| {

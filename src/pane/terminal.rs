@@ -2457,7 +2457,7 @@ impl GhosttyPaneTerminal {
                     };
                     let cell = &mut buf[(area.x + x, area.y + y)];
                     cell.reset();
-                    cell.set_symbol(symbol);
+                    crate::protocol::set_grid_symbol(cell, symbol);
                     cell.set_style(style);
                     x += 1;
                 }
@@ -5805,6 +5805,32 @@ mod tests {
             "wide spacer tail must stay empty so the host terminal does not overwrite the voiced kana"
         );
         assert_eq!(buffer[(2, 0)].symbol(), "Z");
+    }
+
+    #[test]
+    fn halfwidth_katakana_voiced_tail_survives_frame_round_trip() {
+        let (tx, _rx) = mpsc::channel(4);
+        let mut terminal = crate::ghostty::Terminal::new(20, 1, 0).unwrap();
+        terminal.write("ｶﾞZ".as_bytes());
+        let pane = GhosttyPaneTerminal::new(terminal, tx).unwrap();
+
+        let backend = ratatui::backend::TestBackend::new(20, 1);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| pane.render(frame, Rect::new(0, 0, 20, 1), false))
+            .unwrap();
+        let frame =
+            crate::protocol::FrameData::from_ratatui_buffer(terminal.backend().buffer(), None);
+        let restored = frame.to_ratatui_buffer().unwrap();
+
+        let empty = ratatui::buffer::Buffer::empty(restored.area);
+        let updates = empty.diff(&restored);
+        assert!(
+            updates
+                .iter()
+                .any(|(x, y, cell)| (*x, *y) == (1, 0) && cell.symbol().is_empty()),
+            "wide spacer tail must stay in the diff of a rebuilt frame, got {updates:?}"
+        );
     }
 
     #[test]

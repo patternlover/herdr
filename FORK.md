@@ -1,7 +1,7 @@
 # herdr — folder sidebar fork
 
 Personal fork of [herdrdev/herdr](https://github.com/herdrdev/herdr), based on the
-`v0.9.5` release. Not affiliated with or endorsed by upstream. Last updated 2026-12-10.
+`v0.9.5` release. Not affiliated with or endorsed by upstream. Last updated 2026-12-31.
 
 The changes are client-side only: the wire protocol is unchanged, so this build talks
 to stock herdr 0.9.5 servers (local or over SSH).
@@ -41,6 +41,13 @@ and the most urgent state among the agents whose pane
 sits there. Clicking a row focuses a pane of the folder: the focused pane wins, then the
 most recently used agent there, then its first agent, then its first pane. The rows follow
 `[ui.sidebar.spaces]` like workspace rows do.
+
+The tab bar follows the same folders: it lists every tab of the machine with a pane in the
+focused pane's folder, whichever workspace owns it, so three workspaces opened in `~/dev`
+read as one strip. Clicks, the wheel, `next_tab`/`previous_tab` and `switch_tab` walk that
+strip. Tabs of the focused workspace that sit in another folder are reached from the
+sidebar. Reordering stays inside the tab's own workspace, and a new tab joins the focused
+workspace.
 
 This is a view, not new state: workspaces, tabs and panes are untouched. While the panel
 lists folders, the workspace rows are gone, so the selection cursor of

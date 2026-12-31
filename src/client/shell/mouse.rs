@@ -452,12 +452,7 @@ impl ClientShellState {
 
     fn tab_drop_index_at(&self, point: (u16, u16)) -> Option<usize> {
         let snapshot = self.snapshot.as_deref()?;
-        let workspace_id = snapshot.focused_workspace_id.as_deref()?;
-        let tabs = snapshot
-            .tabs
-            .iter()
-            .filter(|tab| tab.workspace_id == workspace_id)
-            .collect::<Vec<_>>();
+        let tabs = super::tab_strip::strip_tabs(snapshot, &self.config);
         let visible = self
             .hits
             .tabs
@@ -1243,7 +1238,14 @@ impl ClientShellState {
                     .abs_diff(press.start_column)
                     .max(mouse.row.abs_diff(press.start_row));
                 if delta >= 1 {
-                    if let Some(insert_index) = self.tab_drop_index_at(point) {
+                    let insert_index = self.tab_drop_index_at(point).and_then(|index| {
+                        super::tab_strip::clamp_to_workspace(
+                            &super::tab_strip::strip_tabs(self.snapshot.as_deref()?, &self.config),
+                            &press.workspace_id,
+                            index,
+                        )
+                    });
+                    if let Some(insert_index) = insert_index {
                         self.chrome_drag = Some(ClientChromeDrag::Tab {
                             tab_id: press.tab_id.clone(),
                             workspace_id: press.workspace_id.clone(),
@@ -1265,27 +1267,27 @@ impl ClientShellState {
                         workspace_id,
                         ..
                     } => {
-                        let insert_index = self.tab_drop_index_at(point);
-                        let valid_drop = self.snapshot.as_deref().is_some_and(|snapshot| {
-                            snapshot.focused_workspace_id.as_deref() == Some(workspace_id.as_str())
-                                && snapshot.tabs.iter().any(|tab| {
-                                    tab.tab_id == tab_id && tab.workspace_id == workspace_id
-                                })
-                                && insert_index.is_some_and(|index| {
-                                    index
-                                        <= snapshot
-                                            .tabs
-                                            .iter()
-                                            .filter(|tab| tab.workspace_id == workspace_id)
-                                            .count()
-                                })
+                        let insert_index = self.tab_drop_index_at(point).and_then(|index| {
+                            let snapshot = self.snapshot.as_deref()?;
+                            let strip = super::tab_strip::strip_tabs(snapshot, &self.config);
+                            strip
+                                .iter()
+                                .any(|tab| tab.tab_id == tab_id && tab.workspace_id == workspace_id)
+                                .then(|| {
+                                    super::tab_strip::workspace_insert_index(
+                                        snapshot,
+                                        &strip,
+                                        &workspace_id,
+                                        index,
+                                    )
+                                })?
                         });
-                        if valid_drop {
+                        if let Some(insert_index) = insert_index {
                             self.push_endpoint_method(
                                 crate::api::schema::Method::TabMove(
                                     crate::api::schema::TabMoveParams {
                                         tab_id,
-                                        insert_index: insert_index.unwrap_or_default(),
+                                        insert_index,
                                     },
                                 ),
                                 outcome,
@@ -2076,19 +2078,9 @@ impl ClientShellState {
                     return;
                 }
                 if super::contains(self.hits.tab_scroll_right, point) {
-                    let tab_count = self
-                        .snapshot
-                        .as_deref()
-                        .and_then(|snapshot| {
-                            snapshot.focused_workspace_id.as_deref().map(|id| {
-                                snapshot
-                                    .tabs
-                                    .iter()
-                                    .filter(|tab| tab.workspace_id == id)
-                                    .count()
-                            })
-                        })
-                        .unwrap_or(0);
+                    let tab_count = self.snapshot.as_deref().map_or(0, |snapshot| {
+                        super::tab_strip::strip_tabs(snapshot, &self.config).len()
+                    });
                     self.tab_scroll = self
                         .tab_scroll
                         .saturating_add(1)
